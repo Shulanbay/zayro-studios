@@ -19,8 +19,14 @@ export async function POST(request: NextRequest) {
   // Spam protection: per-IP rate limit (salted hash, fail-open) and a honeypot field.
   const limited = await enforceRateLimit(request, 'contact', 10, 600);
   if (limited) return limited;
+  let body: Record<string, any>;
   try {
-    const body = await request.json();
+    body = await request.json();
+  } catch {
+    return NextResponse.json({ error: 'Invalid request' }, { status: 400 });
+  }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return NextResponse.json({ error: 'Invalid request' }, { status: 400 });
+  try {
     if (isHoneypotTripped(body)) return NextResponse.json({ error: 'Invalid request' }, { status: 400 });
     const { name, email, message, topic } = body;
 

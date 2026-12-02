@@ -622,6 +622,15 @@ describe('staff sign-in, roles and permissions', () => {
     expect(csrf.ok).toBe(false);
     if (!csrf.ok) expect(csrf.response.status).toBe(403);
 
+    // Another site can't sign staff out: the session cookie is left alone.
+    const { POST: logout } = await import('@/app/api/admin/logout/route');
+    const crossSite = await logout(new NextRequest('http://localhost/api/admin/logout', { method: 'POST', headers: { host: 'localhost', origin: 'https://evil.example' } }));
+    expect(crossSite.status).toBe(403);
+    expect(crossSite.headers.get('set-cookie')).toBeNull();
+    const sameSite = await logout(new NextRequest('http://localhost/api/admin/logout', { method: 'POST', headers: { host: 'localhost', origin: 'http://localhost' } }));
+    expect(sameSite.status).toBe(200);
+    expect(sameSite.headers.get('set-cookie')).toMatch(/zayro_admin_session=;/);
+
     await db.update(schema.adminProfiles).set({ status: 'disabled' }).where(eq(schema.adminProfiles.normalized_email, 'prod@zayro.test'));
     const disabled = await requirePermission(req('GET'), 'bookings.read');
     expect(disabled.ok).toBe(false);
