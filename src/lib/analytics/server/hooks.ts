@@ -25,6 +25,8 @@ export interface ConversionPayload {
   name: 'checkout_created' | 'purchase_confirmed' | 'tour_confirmed' | 'contact_submitted' | 'booking_confirmed';
   eventId: string;
   transactionId: string | null;
+  /** Opaque, stable booking reference for analytics (a one-way hash of the booking ID — never the ID itself). */
+  bookingRef?: string | null;
   valueCents: number | null;
   taxCents: number | null;
   currency: 'USD';
@@ -79,8 +81,13 @@ async function itemsOf(purchaseId: string) {
   return rows.map((r) => ({ id: `${r.item_type}_${r.reference_id ?? 'x'}`, name: String(r.name).slice(0, 100), category: String(r.category), quantity: Number(r.quantity), priceCents: Number(r.unit) }));
 }
 
-function payload(name: ConversionPayload['name'], eventId: string, valueCents: number | null, taxCents: number | null, items: ConversionPayload['items'], transactionId: string | null = null): ConversionPayload {
-  return { name, eventId, transactionId, valueCents, taxCents, currency: 'USD', items, ga4ServerSide: publicAnalyticsConfig().ga4ServerSide };
+function payload(name: ConversionPayload['name'], eventId: string, valueCents: number | null, taxCents: number | null, items: ConversionPayload['items'], transactionId: string | null = null, bookingId: string | null = null): ConversionPayload {
+  return { name, eventId, transactionId, bookingRef: bookingId ? bookingRef(bookingId) : null, valueCents, taxCents, currency: 'USD', items, ga4ServerSide: publicAnalyticsConfig().ga4ServerSide };
+}
+
+/** The booking_id analytics platforms see: a one-way hash, so it can't be used to look up or change a booking. */
+export function bookingRef(bookingId: string): string {
+  return deterministicEventId('booking_ref', bookingId);
 }
 
 /** Stripe Checkout was created by the server (not a click). Snapshots attribution for the booking. */
@@ -104,7 +111,7 @@ export async function analyticsCheckoutCreated(request: NextRequest, input: { bo
       consent: visit.consent,
     });
     if (ev.inserted) await deliverSoon(ev.id);
-    return payload('checkout_created', eventId, input.totalCents, input.taxCents, items);
+    return payload('checkout_created', eventId, input.totalCents, input.taxCents, items, null, input.bookingId);
   });
 }
 
@@ -128,7 +135,7 @@ export async function analyticsFreeBookingConfirmed(request: NextRequest, input:
       consent: visit.consent,
     });
     if (ev.inserted) await deliverSoon(ev.id);
-    return payload(name, eventId, 0, 0, []);
+    return payload(name, eventId, 0, 0, [], null, input.bookingId);
   });
 }
 
@@ -297,11 +304,11 @@ export async function conversionForConfirmedBooking(bookingId: string): Promise<
     )[0];
     if (!b || !['confirmed', 'completed'].includes(b.status) || b.payment_status !== 'succeeded') return null;
     const paid = Number(b.total) > 0;
-    if (!paid) return payload(b.category === 'tour' ? 'tour_confirmed' : 'booking_confirmed', eventIds.freeBooking(b.id), 0, 0, []);
+    if (!paid) return payload(b.category === 'tour' ? 'tour_confirmed' : 'booking_confirmed', eventIds.freeBooking(b.id), 0, 0, [], null, b.id);
     if (!b.purchase_id) return null;
     const p = await purchaseFacts(b.purchase_id);
     if (!p || !['paid', 'partially_refunded', 'refunded'].includes(p.status)) return null;
     const eventId = eventIds.purchase(p.id);
-    return payload('purchase_confirmed', eventId, Number(p.total_cents), Number(p.tax_cents), await itemsOf(p.id), eventId);
+    return payload('purchase_confirmed', eventId, Number(p.total_cents), Number(p.tax_cents), await itemsOf(p.id), eventId, b.id);
   });
 }

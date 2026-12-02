@@ -4,7 +4,7 @@ import { rowsOf } from '@/lib/db/types';
 import { DESTINATION_CONSENT, SERVER_DELIVERED, type Destination, type ServerEventName } from '../catalog';
 import { sanitizePageUrl } from '../attribution';
 import { serverDestinationActive, vendorsAllowed } from './config';
-import { decryptJson } from './crypto';
+import { decryptJson, deterministicEventId } from './crypto';
 import { SERVER_ADAPTERS, sanitizeError, type DeliveryContext, type DeliveryItem } from './destinations';
 import { getTransport } from './runtime';
 
@@ -151,6 +151,7 @@ async function contextFor(row: DueRow): Promise<{ ctx: DeliveryContext | null; r
       currency: row.currency ?? 'USD',
       items,
       transactionId: typeof props.transaction_id === 'string' ? props.transaction_id : null,
+      bookingRef: row.booking_id ? deterministicEventId('booking_ref', row.booking_id) : null,
       pageUrl: row.page_path ? sanitizePageUrl(row.page_path) : null,
       clickIds: needs === 'advertising' ? decryptJson(clickEnc) : {},
       vendorIds: Object.fromEntries(Object.entries(decryptJson(vendorEnc)).filter(([k]) => (needs === 'analytics' ? k === 'ga' : k !== 'ga'))),

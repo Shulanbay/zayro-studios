@@ -3,6 +3,7 @@
 import { Suspense, useEffect, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import Link from 'next/link';
+import { trackBookingEventOnce } from '@/lib/analytics/browser/booking';
 
 type Outcome = 'working' | 'released' | 'paid' | 'gone' | 'error';
 
@@ -31,6 +32,8 @@ function CancelContent() {
         if (cancelled) return;
         if (!res.ok) return setOutcome('error');
         if (data.paid) return setOutcome('paid');
+        // The customer left Stripe Checkout without paying (once per reserved slot, even on reload).
+        trackBookingEventOnce(`payment_cancelled_${holdId}`, 'payment_cancelled', { reason: 'left_checkout' });
         setOutcome(data.released ? 'released' : 'gone');
       } catch {
         if (!cancelled) setOutcome('error');

@@ -61,7 +61,7 @@ const { serializeConsent, CONSENT_VERSION } = await import('./consent');
 const { resolveVisit } = await import('./server/store');
 const { processDueDeliveries } = await import('./server/deliveries');
 const { __setAnalyticsTestRuntime } = await import('./server/runtime');
-const { eventIds } = await import('./server/hooks');
+const { eventIds, bookingRef } = await import('./server/hooks');
 const { cleanupAnalytics } = await import('./server/retention');
 const metrics = await import('./server/metrics');
 const { moneyMetrics } = await import('@/lib/crm/metrics');
@@ -412,14 +412,19 @@ describe('booking conversions', () => {
     expect(purchaseSends.map((s) => s.destination).sort()).toEqual(['ga4', 'meta_capi', 'reddit_capi']);
     const reddit = purchaseSends.find((s) => s.destination === 'reddit_capi')!.body.data.events[0];
     expect(reddit).toMatchObject({ type: { tracking_type: 'Purchase' }, click_id: 'rdt-abc', metadata: { conversion_id: purchaseEventId, currency: 'USD', value: purchase.total_cents / 100 } });
-    expect(purchaseSends.find((s) => s.destination === 'ga4')!.body.events[0].params.transaction_id).toBe(purchaseEventId);
+    const ga4Params = purchaseSends.find((s) => s.destination === 'ga4')!.body.events[0].params;
+    expect(ga4Params.transaction_id).toBe(purchaseEventId);
+    // booking_id is a one-way hash shared with the browser copy — never the real booking ID.
+    expect(ga4Params).toMatchObject({ booking_id: bookingRef(booking.id), studio_name: 'Zayro Studio' });
+    expect(JSON.stringify(sent)).not.toContain(booking.id);
     // Pinterest / TikTok have no match key for this visitor → recorded as skipped, not sent.
     expect(await count('analytics_deliveries', `external_event_id = '${purchaseEventId}' AND destination IN ('pinterest_capi', 'tiktok_events_api') AND status = 'skipped' AND last_error_sanitized = 'no_match_keys'`)).toBe(2);
     expect(sent.every((s) => !JSON.stringify(s.body).match(/ada@example|Lovelace|\+1 212/))).toBe(true);
 
     // The success page now carries the same ID for browser pixels.
     const confirmed = await (await verifySessionRoute.POST(b.request('/api/booking/verify-session', { sessionId: booking.stripe_session_id }))).json();
-    expect(confirmed.conversion).toMatchObject({ name: 'purchase_confirmed', eventId: purchaseEventId, transactionId: purchaseEventId, valueCents: purchase.total_cents });
+    expect(confirmed.conversion).toMatchObject({ name: 'purchase_confirmed', eventId: purchaseEventId, transactionId: purchaseEventId, valueCents: purchase.total_cents, bookingRef: bookingRef(booking.id) });
+    expect(JSON.stringify(confirmed.conversion)).not.toContain(booking.id);
 
     // Browser pixel dispatch report → dedup pair recorded (one row per destination, idempotent).
     await b.collect([], undefined, { dispatch: { eventId: purchaseEventId, destinations: ['meta_pixel', 'reddit_pixel', 'meta_capi'] } });

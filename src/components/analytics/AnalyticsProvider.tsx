@@ -6,6 +6,7 @@ import type { PublicAnalyticsConfig } from '@/lib/analytics/server/config';
 import { isTrackablePath } from '@/lib/analytics/attribution';
 import { CONSENT_COOKIE, CONSENT_MAX_AGE_SECONDS, CONSENT_VERSION, choiceFor, serializeConsent, type ConsentAction, type ConsentState } from '@/lib/analytics/consent';
 import { browserGpc, getConsent, initAnalytics, readStoredConsent, replayPageViewToVendors, setConsent, trackEvent } from '@/lib/analytics/browser/tracker';
+import { trackBookingStarted } from '@/lib/analytics/browser/booking';
 import ConsentBanner from './ConsentBanner';
 
 export const OPEN_PREFERENCES_EVENT = 'zayro:open-cookie-preferences';
@@ -105,7 +106,11 @@ export default function AnalyticsProvider({ config }: { config: PublicAnalyticsC
       else if (/^https:\/\/(www\.)?instagram\.com\//.test(href)) trackEvent('click_instagram', { placement });
       else if (/^https:\/\/(wa\.me|api\.whatsapp\.com|(www\.)?whatsapp\.com)\//.test(href)) trackEvent('click_whatsapp', { placement });
       else if (pkg) trackEvent('select_package', { package_id: Number(pkg[1]), package_name: analyticsLabel(a.getAttribute('aria-label') || a.textContent).replace(/^Buy Monthly Package: /, '') || undefined });
-      else if (href === '/booking' || href.startsWith('/booking?')) trackEvent('click_book_now', { button_location: placement, ...(service ? { service_id: Number(service[1]) } : {}) });
+      else if (href === '/booking' || href.startsWith('/booking?')) {
+        trackEvent('click_book_now', { button_location: placement, ...(service ? { service_id: Number(service[1]) } : {}) });
+        // "Book Your Session" and every other link into the booking flow starts the booking funnel (once per attempt).
+        trackBookingStarted({ entry: 'cta', button_location: placement, ...(service ? { service_id: Number(service[1]) } : {}) });
+      }
       else if (a.dataset.analyticsCta || a.classList.contains('button') || a.classList.contains('crm-btn')) {
         const name = analyticsLabel(a.dataset.analyticsCta || a.getAttribute('aria-label') || a.textContent);
         if (name) trackEvent('click_cta', { button_name: name, button_location: placement, ...(href.startsWith('/') ? { target: analyticsLabel(href.split('?')[0]) } : {}) });

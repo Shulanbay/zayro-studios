@@ -8,6 +8,7 @@ import { formatDuration } from '@/lib/catalog';
 import { formatTimeLabel } from '@/lib/crm/time';
 import { POLICY_COPY } from '@/lib/policies';
 import { trackConversion } from '@/lib/analytics/browser/tracker';
+import { resetBookingStarted, trackBookingEventOnce } from '@/lib/analytics/browser/booking';
 
 interface BookingSummary {
   bookingId: string;
@@ -64,8 +65,18 @@ function SuccessContent() {
             // ignore
           }
           // Only a database-confirmed (and, if paid, webhook-confirmed) booking carries a conversion; the
-          // event ID equals the server's, and it fires once per tab, so a refresh never double-counts.
-          trackConversion(data.conversion);
+          // event ID equals the server's and is remembered in this browser, so a refresh, the back button
+          // or reopening the link never double-counts (purchase, payment_success, booking_completed).
+          const b = data.booking as BookingSummary;
+          trackConversion(data.conversion, {
+            booking_type: b.service?.category === 'tour' ? 'tour' : 'session',
+            service_name: b.service?.name,
+            service_category: b.service?.category,
+            duration: b.durationMinutes,
+            selected_date: typeof b.bookingDate === 'string' ? b.bookingDate.slice(0, 10) : undefined,
+            selected_time: typeof b.startTime === 'string' ? b.startTime.slice(0, 5) : undefined,
+          });
+          resetBookingStarted();
           return setView({ kind: 'confirmed', booking: data.booking });
         }
         if (data.status === 'needs_review') return setView({ kind: 'needs_review', bookingId: data.bookingId });
@@ -79,6 +90,8 @@ function SuccessContent() {
           return;
         }
         if (data.status === 'processing') return setView({ kind: 'processing' });
+        // Stripe says this Checkout was not paid (failed, expired or abandoned).
+        if (sessionId) trackBookingEventOnce(`payment_failed_${sessionId.slice(-16)}`, 'payment_failed', { reason: 'not_paid' });
         setView({
           kind: 'problem',
           message: sessionId

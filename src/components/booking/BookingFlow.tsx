@@ -7,8 +7,8 @@ import { priceTerms, CATEGORY_LABELS, bookingCategories, formatDuration, formatP
 import { addDays, formatTimeLabel, todayInTz, wallTimeToUtc } from '@/lib/crm/time';
 import { EDITING_CHOICES, EDITING_LABELS, MAX_GUESTS, MAX_PEOPLE, RECORDING_TYPES, intakeFields, parseIntake } from '@/lib/bookingOptions';
 import { POLICY_COPY, POLICY_VERSION } from '@/lib/policies';
-import { trackConversion, trackEvent } from '@/lib/analytics/browser/tracker';
-import { ANALYTICS_CATEGORIES, TOUR_FUNNEL_NAME, type BrowserEventName } from '@/lib/analytics/catalog';
+import { trackConversion } from '@/lib/analytics/browser/tracker';
+import { BOOKING_STEPS, createStepViewTracker, trackBookingEvent, trackBookingStarted, type BookingEventParams, type BookingStepName } from '@/lib/analytics/browser/booking';
 
 interface TimeSlot {
   start: string;
@@ -279,34 +279,23 @@ function StepHeader({
 
 
 /**
- * Booking-funnel analytics (no personal data: ids, category, step only).
- * Studio tours report their own funnel names and skip the paid-booking steps.
+ * Booking-funnel analytics parameters for a service: ids, names and the
+ * category only — never personal data (see lib/analytics/browser/booking.ts).
  */
-const startedFunnels = new Set<string>();
-function trackFunnel(name: BrowserEventName, service: Pick<Service, 'id' | 'name' | 'category'> | null | undefined, props: Record<string, unknown> = {}) {
-  if (!service) return;
-  const category = (ANALYTICS_CATEGORIES as readonly string[]).includes(service.category) ? service.category : 'other';
-  if (category === 'tour') {
-    const tourName = TOUR_FUNNEL_NAME[name];
-    if (!tourName) return;
-    trackEvent(tourName, name === 'date_selected' && typeof props.days_ahead === 'number' ? { days_ahead: props.days_ahead } : {});
-    return;
-  }
-  const base: Record<string, unknown> = { service_id: service.id };
-  if (name === 'service_selected') Object.assign(base, { service_name: service.name.replace(/[^A-Za-z0-9 _.:/&+()'-]/g, '').slice(0, 80), category });
-  if (name === 'booking_started' || name === 'hold_created') {
-    delete base.service_id;
-    base.category = category;
-    if (name === 'hold_created') base.service_id = service.id;
-  }
-  trackEvent(name, { ...base, ...props });
+function serviceParams(service: Pick<Service, 'id' | 'name' | 'category'> | null | undefined): BookingEventParams {
+  if (!service) return {};
+  return { booking_type: service.category === 'tour' ? 'tour' : 'session', service_id: service.id, service_name: service.name, service_category: service.category };
 }
 
-function trackFunnelStart(service: Pick<Service, 'id' | 'name' | 'category'>, entry: 'booking_page' | 'deep_link') {
-  const key = service.category === 'tour' ? 'tour' : 'booking';
-  if (startedFunnels.has(key)) return;
-  startedFunnels.add(key);
-  trackFunnel('booking_started', service, service.category === 'tour' ? {} : { entry });
+/** The analytics step a screen belongs to (date and time are one step: "date_time"). */
+function analyticsStep(step: number): BookingStepName | null {
+  if (step === 1) return 'service';
+  if (step === SETUP_STEP) return 'room';
+  if (step === 2 || step === 3) return 'date_time';
+  if (step === 4) return 'addons';
+  if (step === 5) return 'customer_details';
+  if (step === 6) return 'payment';
+  return null;
 }
 
 export interface PackageBooking {
@@ -425,17 +414,26 @@ export default function BookingFlow({ packageBooking, onPackageBooked, onPackage
     })();
   }, [packageServiceId]);
 
-  // Funnel steps reached (extras, contact details): once per service per page.
-  const reachedSteps = useRef(new Set<string>());
+  // Analytics events run after React has committed the state they describe
+  // (a selection is reported only once it is really applied). Package-credit
+  // bookings by existing customers are not part of the acquisition funnel.
+  const afterCommit = useRef<(() => void)[]>([]);
+  const track = useCallback(
+    (fn: () => void) => {
+      if (!isPackage) afterCommit.current.push(fn);
+    },
+    [isPackage]
+  );
   useEffect(() => {
-    if (!hydrated || isPackage || !state.selectedService) return;
-    const name = state.step === 4 ? 'extras_reached' : state.step === 5 ? 'details_started' : null;
-    if (!name) return;
-    const key = `${name}:${state.selectedService.id}`;
-    if (reachedSteps.current.has(key)) return;
-    reachedSteps.current.add(key);
-    trackFunnel(name, state.selectedService, name === 'details_started' ? { step: 5 } : {});
-  }, [state.step, state.selectedService, hydrated, isPackage]);
+    for (const fn of afterCommit.current.splice(0)) fn();
+  });
+
+  // booking_started: opening /booking starts an attempt (unless a "Book" button already did).
+  const bookingEntry = useRef<'booking_page' | 'deep_link'>(typeof window !== 'undefined' && /[?&](service|category|setup)=/.test(window.location.search) ? 'deep_link' : 'booking_page');
+  useEffect(() => {
+    if (!hydrated || isPackage) return;
+    trackBookingStarted({ entry: bookingEntry.current });
+  }, [hydrated, isPackage]);
 
   // Move keyboard/screen-reader focus to the new step's heading (not on the
   // first render, so opening the page doesn't jump).
@@ -450,10 +448,7 @@ export default function BookingFlow({ packageBooking, onPackageBooked, onPackage
   }, [state.step, hydrated]);
 
   const selectService = useCallback((service: Service) => {
-    if (!packageServiceId) {
-      trackFunnelStart(service, 'booking_page');
-      trackFunnel('service_selected', service);
-    }
+    track(() => trackBookingEvent('booking_service_selected', serviceParams(service)));
     setState((s) => {
       releaseHoldQuietly(s.holdId);
       return {
@@ -470,7 +465,7 @@ export default function BookingFlow({ packageBooking, onPackageBooked, onPackage
     setSetups(null);
     setSlots(null);
     setDates(null);
-  }, [packageServiceId]);
+  }, [track]);
 
   // Deep links from the pricing page: /booking?service=ID preselects that
   // service (and jumps to the date step); /booking?category=photography
@@ -522,6 +517,24 @@ export default function BookingFlow({ packageBooking, onPackageBooked, onPackage
     ...STEP_LABELS.slice(1).map((label, i) => ({ step: i + 2, label })),
   ].filter((l) => l.label !== 'Extras' || hasExtras);
   const chosenSetup = setups?.find((x) => x.id === state.setupId) ?? null;
+  const roomParams: BookingEventParams = chosenSetup && hasSetups ? { room_id: chosenSetup.id, room_name: chosenSetup.name } : {};
+
+  // booking_step_viewed: once each time a step is actually opened — not on
+  // re-renders, and not for the setup screen when it is skipped (one setup).
+  const viewedStep: BookingStepName | null = state.step === SETUP_STEP ? (setups && setups.length > 1 ? 'room' : null) : analyticsStep(state.step);
+  const stepViews = useRef(createStepViewTracker());
+  const viewContext = useRef<BookingEventParams>({});
+  viewContext.current = {
+    ...(viewedStep === 'service' ? {} : serviceParams(state.selectedService)),
+    ...(viewedStep && viewedStep !== 'service' && viewedStep !== 'room' ? roomParams : {}),
+    ...(viewedStep === 'payment' && state.pricing ? { value: parseFloat(state.pricing.total), booking_total: parseFloat(state.pricing.total) } : {}),
+  };
+  useEffect(() => {
+    if (!hydrated || isPackage) return;
+    stepViews.current.view(viewedStep, viewContext.current);
+  }, [viewedStep, hydrated, isPackage]);
+  const serviceRef = useRef(state.selectedService);
+  serviceRef.current = state.selectedService;
 
   // Studio setups for the chosen service. With none or one there is nothing to choose.
   const currentStep = state.step;
@@ -558,11 +571,12 @@ export default function BookingFlow({ packageBooking, onPackageBooked, onPackage
     const match = setups.find((x) => x.slug === slug);
     if (match) {
       setSetupLinkError(null);
+      track(() => trackBookingEvent('booking_room_selected', { ...serviceParams(serviceRef.current), room_id: match.id, room_name: match.name, entry: 'deep_link' }));
       setState((s) => (s.step === SETUP_STEP ? { ...s, step: 2, setupId: match.id, error: null } : s));
     } else {
       setSetupLinkError('That setup is not available for this service. Please choose one of the setups below.');
     }
-  }, [currentStep, setups]);
+  }, [currentStep, setups, track]);
 
   // Extras offered with the chosen service (current prices from the server).
   useEffect(() => {
@@ -646,16 +660,31 @@ export default function BookingFlow({ packageBooking, onPackageBooked, onPackage
 
   const goTo = (step: number, extra: Partial<BookingState> = {}) => setState((s) => ({ ...s, step, error: null, ...extra }));
 
+  /** A "Back" / "Change" action by the customer (booking_step_back), then the step change. */
+  const goBack = (step: number, extra: Partial<BookingState> = {}) => {
+    const from = analyticsStep(state.step);
+    const to = analyticsStep(step);
+    if (from && to) track(() => trackBookingEvent('booking_step_back', { ...serviceParams(state.selectedService), from_step: from, to_step: to, step_name: to, step_number: BOOKING_STEPS[to] }));
+    goTo(step, extra);
+  };
+
   const selectDate = (date: string) => {
-    if (!isPackage) {
-      const daysAhead = Math.round((Date.parse(`${date}T12:00:00Z`) - Date.parse(`${todayInTz()}T12:00:00Z`)) / 86400000);
-      trackFunnel('date_selected', state.selectedService, Number.isFinite(daysAhead) && daysAhead >= 0 && daysAhead <= 400 ? { days_ahead: daysAhead } : {});
-    }
+    const daysAhead = Math.round((Date.parse(`${date}T12:00:00Z`) - Date.parse(`${todayInTz()}T12:00:00Z`)) / 86400000);
+    track(() =>
+      trackBookingEvent('booking_date_selected', {
+        ...serviceParams(state.selectedService),
+        ...roomParams,
+        selected_date: date,
+        days_ahead: Number.isFinite(daysAhead) && daysAhead >= 0 && daysAhead <= 400 ? daysAhead : undefined,
+        duration: totalMinutes,
+        hours,
+      })
+    );
     goTo(3, { selectedDate: date, selectedSlot: null });
   };
 
   const selectSlot = (slot: TimeSlot) => {
-    if (!isPackage) trackFunnel('time_selected', state.selectedService, { hour: Number(slot.start.slice(0, 2)), hours });
+    track(() => trackBookingEvent('booking_time_selected', { ...serviceParams(state.selectedService), ...roomParams, selected_date: state.selectedDate ?? undefined, selected_time: slot.start, duration: totalMinutes, hours }));
     goTo(hasExtras ? 4 : 5, { selectedSlot: { start: slot.start, end: slot.end } });
   };
 
@@ -686,7 +715,11 @@ export default function BookingFlow({ packageBooking, onPackageBooked, onPackage
   };
 
   const setAddonQuantity = (id: number, quantity: number) => {
-    if (!isPackage && quantity > (state.addons[id] ?? 0)) trackFunnel('extra_added', state.selectedService, { addon_id: id, quantity });
+    const before = state.addons[id] ?? 0;
+    if (quantity !== before) {
+      const addon = addons.find((a) => a.id === id);
+      track(() => trackBookingEvent(quantity > before ? 'booking_addon_selected' : 'booking_addon_removed', { ...serviceParams(state.selectedService), addon_id: id, addon_name: addon?.name, quantity: Math.max(0, quantity) }));
+    }
     setState((s) => {
       const next = { ...s.addons };
       if (quantity > 0) next[id] = quantity;
@@ -740,7 +773,18 @@ export default function BookingFlow({ packageBooking, onPackageBooked, onPackage
         return;
       }
       if (!response.ok) throw new Error(data.error || 'We could not reserve that time. Please try again.');
-      if (!packageBooking) trackFunnel('hold_created', service);
+      track(() =>
+        trackBookingEvent('customer_details_completed', {
+          ...serviceParams(service),
+          ...roomParams,
+          selected_date: state.selectedDate ?? undefined,
+          selected_time: slot.start,
+          duration: totalMinutes,
+          hours,
+          addons_count: chosenAddons.length,
+          ...(data.pricing?.total ? { value: parseFloat(data.pricing.total), booking_total: parseFloat(data.pricing.total) } : {}),
+        })
+      );
       setState((s) => ({
         ...s,
         loading: false,
@@ -758,13 +802,23 @@ export default function BookingFlow({ packageBooking, onPackageBooked, onPackage
   /** From the summary back to details: the reserved slot is given back. */
   const backFromSummary = () => {
     releaseHoldQuietly(state.holdId);
-    goTo(5, { holdId: null, holdExpiresAt: null, pricing: null });
+    goBack(5, { holdId: null, holdExpiresAt: null, pricing: null });
   };
 
   const holdRanOut = () => {
     releaseHoldQuietly(state.holdId);
     goTo(3, { selectedSlot: null, holdId: null, holdExpiresAt: null, pricing: null, error: 'Your reserved time ran out. Please pick a time again.' });
   };
+
+  /** What the confirmation knows about this booking for analytics (no personal data). */
+  const conversionContext = () => ({
+    booking_type: serviceParams(state.selectedService).booking_type,
+    service_name: state.selectedService?.name,
+    service_category: state.selectedService?.category,
+    duration: totalMinutes,
+    selected_date: state.selectedDate ?? undefined,
+    selected_time: state.selectedSlot?.start,
+  });
 
   const confirmOrPay = async () => {
     if (holdExpired) return holdRanOut();
@@ -825,12 +879,15 @@ export default function BookingFlow({ packageBooking, onPackageBooked, onPackage
         window.location.assign(`/booking/success?session_id=${encodeURIComponent(data.sessionId)}`);
         return;
       }
-      if (!res.ok || !data.checkoutUrl) throw new Error(data.error || 'We could not start the payment. Please try again.');
+      if (!res.ok || !data.checkoutUrl) {
+        track(() => trackBookingEvent('payment_failed', { ...serviceParams(state.selectedService), reason: 'checkout_unavailable' }));
+        throw new Error(data.error || 'We could not start the payment. Please try again.');
+      }
       // The server created Checkout: mirror InitiateCheckout to consented pixels with the server's event ID.
       // Analytics can never block the redirect (fire-and-forget, short grace period only).
       if (data.conversion) {
         try {
-          trackConversion(data.conversion);
+          trackConversion(data.conversion, conversionContext());
         } catch {
           // ignore
         }
@@ -967,7 +1024,7 @@ export default function BookingFlow({ packageBooking, onPackageBooked, onPackage
   if (state.step === SETUP_STEP && service) {
     content = (
       <>
-        <StepHeader step={SETUP_STEP} labels={labels} title="Choose your setup" subtitle={service.name} onBack={() => goTo(1)} />
+        <StepHeader step={SETUP_STEP} labels={labels} title="Choose your setup" subtitle={service.name} onBack={() => goBack(1)} />
         {setupLinkError && (
           <p className="form-error-banner mb-6" role="alert">
             {setupLinkError}
@@ -987,7 +1044,7 @@ export default function BookingFlow({ packageBooking, onPackageBooked, onPackage
                   type="button"
                   onClick={() => {
                     setSetupLinkError(null);
-                    if (!isPackage) trackFunnel('setup_selected', state.selectedService, setup.slug && /^[a-z0-9-]{1,80}$/.test(setup.slug) ? { setup_slug: setup.slug } : {});
+                    track(() => trackBookingEvent('booking_room_selected', { ...serviceParams(state.selectedService), room_id: setup.id, room_name: setup.name }));
                     goTo(2, { setupId: setup.id });
                   }}
                   aria-pressed={state.setupId === setup.id}
@@ -1038,7 +1095,7 @@ export default function BookingFlow({ packageBooking, onPackageBooked, onPackage
 
     content = (
       <>
-        <StepHeader step={2} labels={labels} title={maxHours > 1 ? 'Session length and date' : 'Pick a date'} subtitle={[service.name, chosenSetup?.name, sessionLength].filter(Boolean).join(' · ')} onBack={() => goTo(hasSetups ? SETUP_STEP : 1)} />
+        <StepHeader step={2} labels={labels} title={maxHours > 1 ? 'Session length and date' : 'Pick a date'} subtitle={[service.name, chosenSetup?.name, sessionLength].filter(Boolean).join(' · ')} onBack={() => goBack(hasSetups ? SETUP_STEP : 1)} />
         {maxHours > 1 && (
           <fieldset className="mb-8 max-w-xl">
             <legend className="field-label mb-3">Session duration</legend>
@@ -1048,7 +1105,10 @@ export default function BookingFlow({ packageBooking, onPackageBooked, onPackage
                   key={h}
                   type="button"
                   aria-pressed={hours === h}
-                  onClick={() => setState((st) => ({ ...st, hours: h, selectedSlot: null }))}
+                  onClick={() => {
+                    if (h !== hours) track(() => trackBookingEvent('booking_duration_selected', { ...serviceParams(service), ...roomParams, duration: unitMinutes * h, hours: h }));
+                    setState((st) => ({ ...st, hours: h, selectedSlot: null }));
+                  }}
                   className={`min-w-[3.25rem] rounded-full border-2 border-solid px-4 py-2 text-sm font-semibold transition-colors ${
                     hours === h ? 'border-zayro-primary bg-zayro-primary text-white' : 'border-zayro-border bg-white text-zayro-dark hover:border-zayro-primary'
                   }`}
@@ -1151,7 +1211,7 @@ export default function BookingFlow({ packageBooking, onPackageBooked, onPackage
   if (state.step === 3 && service && state.selectedDate) {
     content = (
       <>
-        <StepHeader step={3} labels={labels} title="Pick a time" subtitle={`${service.name} · ${sessionLength} · ${longDate(state.selectedDate)}`} onBack={() => goTo(2)} />
+        <StepHeader step={3} labels={labels} title="Pick a time" subtitle={`${service.name} · ${sessionLength} · ${longDate(state.selectedDate)}`} onBack={() => goBack(2)} />
         {state.error && (
           <p className="form-error-banner mb-8" role="alert">
             {state.error}
@@ -1175,7 +1235,7 @@ export default function BookingFlow({ packageBooking, onPackageBooked, onPackage
         {!slotsLoading && slots && slots.length === 0 && (
           <p className="text-zayro-gray mb-8">
             Every time on this date has just been taken.{' '}
-            <button type="button" className="p-0 text-zayro-primary font-semibold underline" onClick={() => goTo(2)}>
+            <button type="button" className="p-0 text-zayro-primary font-semibold underline" onClick={() => goBack(2)}>
               Choose another date
             </button>
           </p>
@@ -1213,7 +1273,7 @@ export default function BookingFlow({ packageBooking, onPackageBooked, onPackage
     }, 0);
     content = (
       <>
-        <StepHeader step={4} labels={labels} title="Add extras" subtitle={summaryLine} onBack={() => goTo(3)} />
+        <StepHeader step={4} labels={labels} title="Add extras" subtitle={summaryLine} onBack={() => goBack(3)} />
         <p className="text-zayro-gray mb-6 max-w-2xl">Optional. Add anything you need for your session — you can also continue without extras.</p>
         <ul className="grid grid-cols-1 lg:grid-cols-2 gap-3 max-w-4xl mb-8">
           {addons.map((a) => {
@@ -1273,7 +1333,14 @@ export default function BookingFlow({ packageBooking, onPackageBooked, onPackage
           })}
         </ul>
         <div className="flex flex-col sm:flex-row sm:items-center gap-4 max-w-4xl">
-          <button type="button" className="button button-primary text-base px-8 py-4" onClick={() => goTo(5)}>
+          <button
+            type="button"
+            className="button button-primary text-base px-8 py-4"
+            onClick={() => {
+              track(() => trackBookingEvent('booking_addons_completed', { ...serviceParams(service), addons_count: chosenAddons.length }));
+              goTo(5);
+            }}
+          >
             {extrasTotal > 0 ? 'Continue' : 'Continue without extras'}
           </button>
           <p className="text-sm text-zayro-gray" aria-live="polite">
@@ -1290,7 +1357,7 @@ export default function BookingFlow({ packageBooking, onPackageBooked, onPackage
     const { ask, required } = intakeFields(service.category);
     content = (
       <>
-        <StepHeader step={5} labels={labels} title="Your details" subtitle={summaryLine} onBack={() => goTo(hasExtras ? 4 : 3)} />
+        <StepHeader step={5} labels={labels} title="Your details" subtitle={summaryLine} onBack={() => goBack(hasExtras ? 4 : 3)} />
         <form
           className="card max-w-2xl space-y-6"
           onSubmit={(e) => {

@@ -1,5 +1,7 @@
 # Marketing event matrix
 
+> The full booking funnel (all `booking_*` dataLayer events, parameters, GTM / GA4 / Meta setup and funnel reports) is in [booking-funnel-analytics.md](booking-funnel-analytics.md).
+
 One internal event per real-world action. The internal event ID is created
 once and reused by every destination and every retry (never regenerated):
 
@@ -31,15 +33,15 @@ re-check them against current official docs before enabling a platform.
 | `page_view` | Public App Router navigation (once per route) | page_view | — | PageView | PageVisit | pagevisit (`pintrk('page')`) | PageView (`ttq.page()`) | browser | Analytics (first-party, GA4); Advertising (pixels) | random per view | — | no |
 | `pricing_viewed` | /pricing or /packages opened | view_item_list | — | ViewContent | ViewContent | viewcategory | ViewContent | browser | as above | random | — | no |
 | `view_item` | Service landing page opened | view_item | — | ViewContent | ViewContent | viewcategory | ViewContent | browser | as above | random | — | no |
-| `booking_started` | First booking interaction (service chosen) | booking_started | — | — | — | — | — | browser | Analytics | random | — | no |
-| `service_selected` | Service picked | select_item | — | — | — | — | — | browser | Analytics | random | — | no |
-| `setup_selected` | Studio setup picked | booking_setup_selected | — | — | — | — | — | browser | Analytics | random | — | no |
+| `booking_started` | First booking interaction (first-party); dataLayer `booking_started` fires on a “Book” click or on opening /booking (once per attempt) | booking_started | — | BookingStarted (custom) | — | — | — | browser | Analytics (dataLayer); Advertising (Meta custom) | random | — | no |
+| `service_selected` | Service picked | booking_service_selected | — | — | — | — | — | browser | Analytics | random | — | no |
+| `setup_selected` | Studio setup (room) picked | booking_room_selected | — | BookingRoomSelected (custom) | — | — | — | browser | Analytics; Advertising (Meta custom) | random | — | no |
 | `date_selected` | Date picked | booking_date_selected | — | — | — | — | — | browser | Analytics | random | — | no |
-| `time_selected` | Time picked | booking_time_selected | — | — | — | — | — | browser | Analytics | random | — | no |
-| `extras_reached` | Extras step shown | booking_extras_viewed | — | — | — | — | — | browser | Analytics | random | — | no |
-| `extra_added` | Extra quantity increased | booking_extra_added | — | — | — | — | — | browser | Analytics | random | — | no |
-| `details_started` | Contact-details step shown | booking_details_started | — | — | — | — | — | browser | Analytics | random | — | no |
-| `hold_created` | Server reserved the slot (create-hold OK) | booking_hold_created | — | — | — | — | — | browser | Analytics | random | — | no |
+| `time_selected` | Time picked | booking_time_selected | — | BookingTimeSelected (custom) | — | — | — | browser | Analytics; Advertising (Meta custom) | random | — | no |
+| `extras_reached` | Extras step shown | booking_step_viewed (`step_name` = addons) | — | — | — | — | — | browser | Analytics | random | — | no |
+| `extra_added` | Extra quantity increased (dataLayer also has `booking_addon_removed`) | booking_addon_selected | — | — | — | — | — | browser | Analytics | random | — | no |
+| `details_started` | Contact-details step shown | booking_step_viewed (`step_name` = customer_details) | — | — | — | — | — | browser | Analytics | random | — | no |
+| `hold_created` | Details valid and the server reserved the slot (create-hold OK) | customer_details_completed | — | BookingDetailsCompleted (custom) | — | — | — | browser | Analytics; Advertising (Meta custom) | random | — | no |
 | `checkout_created` | Server created a Stripe Checkout session (not a click) | begin_checkout | — | InitiateCheckout | Custom (InitiateCheckout) | custom (initiate_checkout) | InitiateCheckout | both | Advertising for ad platforms, Analytics for GA4 | `checkout_created` ← booking id | quoted total, USD | secondary |
 | `purchase_confirmed` | Signature-verified Stripe webhook confirmed payment **and** booking | purchase | booking label | Purchase | Purchase | checkout | CompletePayment | both (server authoritative; browser mirror only on the verified success page) | as above | `purchase_confirmed` ← purchase id | collected total incl. tax, USD; tax separate; immutable purchase items | **yes — primary paid-booking event on every platform** |
 | `tour_confirmed` | Database confirmed a free studio tour | studio_tour_confirmed | tour label | Schedule | Lead | lead | Schedule | both | as above | free booking ← booking id | 0 USD | yes |

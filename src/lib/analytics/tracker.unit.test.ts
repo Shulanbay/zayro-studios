@@ -142,7 +142,9 @@ describe('browser tracker', () => {
     t.initAnalytics({ ...base, ga4ServerSide: true });
     t.trackConversion(conversion({ ga4ServerSide: true }));
     const names = (globalThis as any).dataLayer.filter((e: any) => e.event).map((e: any) => e.event);
-    expect(names).toEqual(['zayro_conversion']);
+    // The GA4 purchase itself comes from the server; the funnel outcome events are browser-only.
+    expect(names).toEqual(['zayro_conversion', 'payment_success', 'booking_completed']);
+    expect(names).not.toContain('purchase');
   });
 
   it('vendors disabled (preview / local / missing config): nothing loads even with consent', async () => {

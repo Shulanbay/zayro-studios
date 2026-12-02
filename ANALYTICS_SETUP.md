@@ -68,6 +68,8 @@ Admin → Integrations.
 
 ## 2. Events
 
+The booking funnel (every `booking_*` event, parameters, GTM / GA4 / Meta setup, funnel report) is documented in [docs/booking-funnel-analytics.md](docs/booking-funnel-analytics.md).
+
 Names in the left column are the names requested for this project; the
 internal name is what the code and the first-party database use; the GA4 /
 `dataLayer` name is what GTM sees. Full platform mapping:
@@ -80,17 +82,17 @@ internal name is what the code and the first-party database use; the GA4 /
 | view_service | `view_item` | `view_item` | service landing pages (`/podcast-studio-nyc`, `/video-production-studio-nyc`, `/studio`) | ViewContent / X view_content |
 | view_package | `view_package` | `view_package` | a monthly-package card is 50 % visible | ViewContent / X view_content |
 | (pricing page) | `pricing_viewed` | `view_item_list` | `/pricing`, `/packages` | ViewContent / X view_content |
-| select_service | `service_selected` | `select_item` | service chosen in the booking flow | — |
+| select_service | `service_selected` | `booking_service_selected` | service chosen in the booking flow | — |
 | select_package | `select_package` | `select_package` | "Buy Monthly Package" clicked | — |
 | click_cta | `click_cta` | `click_cta` | any other `.button` / `.crm-btn` / `[data-analytics-cta]` click | — |
 | click_book_now | `click_book_now` | `click_book_now` | any link to `/booking` (not the free tour) | TikTok ClickButton |
 | (free tour CTA) | `tour_cta_clicked` | `studio_tour_started` | "Book a free tour" links | — |
-| form_start | `contact_started` / `details_started` | `contact_form_started` / `booking_details_started` | first focus in the contact form / contact-details step of booking | — |
+| form_start | `contact_started` / `details_started` | `contact_form_started` / `booking_step_viewed` (`step_name=customer_details`) | first focus in the contact form / contact-details step of booking | — |
 | form_submit, generate_lead | `contact_submitted` (server) | `contact_form_submitted` (+ GA4 `generate_lead` via GTM if wanted) | server accepted the contact form | Meta Lead, TikTok SubmitForm, Reddit Lead, X lead, Google Ads contact label |
-| begin_booking | `booking_started` | `booking_started` | first booking interaction | — |
+| begin_booking | `booking_started` | `booking_started` | “Book” click or /booking opened (once per attempt) | Meta BookingStarted (custom) |
 | select_booking_date | `date_selected` | `booking_date_selected` | date picked | — |
 | select_booking_time | `time_selected` | `booking_time_selected` | time picked | — |
-| booking_step_completed | (derived) | `booking_step_completed` with `booking_step` (1–8), `booking_step_name` | pushed to `dataLayer` alongside each booking step | — |
+| booking_step_viewed | (derived) | `booking_step_viewed` with `step_name`, `step_number` (replaces the old `booking_step_completed`) | each booking step opened, once per opening — see docs/booking-funnel-analytics.md | — |
 | (checkout) | `checkout_created` (server) | `begin_checkout` | server created a Stripe Checkout session | InitiateCheckout / X checkout |
 | booking_abandoned | `booking_abandoned` (server) | `booking_abandoned` (GA4 MP) | Stripe Checkout expired / failed / left, once per booking | — (audiences are built from checkout-without-purchase instead) |
 | booking_completed | `purchase_confirmed` (server) | `purchase` | signature-verified Stripe webhook: payment **and** booking confirmed | Purchase / CompletePayment / X purchase / Google Ads booking label |
@@ -126,6 +128,8 @@ public IDs by design. The complete list with comments is in `.env.example`.
 | Variable | Purpose |
 | --- | --- |
 | `ANALYTICS_VENDORS_ENABLED` | master switch (`1` = on) |
+| `ANALYTICS_DISABLED_PROVIDERS` | turn single providers off, keeping their IDs: `gtm`, `ga4`, `google_ads`, `meta`, `meta_funnel`, `reddit`, `pinterest`, `tiktok`, `x` |
+| `ANALYTICS_DEBUG` | `1` = log booking-funnel events to the browser console (preview only; always on in `next dev`) |
 | `ANALYTICS_ENCRYPTION_SECRET` | encrypts stored click IDs (`openssl rand -base64 48`) |
 | `CRON_SECRET` | delivery retry + retention cron |
 | `ANALYTICS_ATTRIBUTION_WINDOW_DAYS`, `ANALYTICS_EXCLUDED_IPS`, `ANALYTICS_RETENTION_*` | optional tuning |
@@ -239,7 +243,7 @@ and `ANALYTICS_ALLOW_NON_PRODUCTION=1`. Never use real cards: Stripe stays in
 test mode (`4242 4242 4242 4242`).
 
 1. **Consent**: open the site in a private window → banner shown, nothing loaded (DevTools → Network: no `gtm.js`, `fbevents.js`, `analytics.tiktok.com`, `redditstatic`, `uwt.js`). "Reject non-essential" → still nothing. "Accept all" → tags load; Tag Assistant shows `ad_storage: granted`. With GPC on (e.g. Brave, or Firefox with GPC enabled) → analytics loads, ad tags don't.
-2. **GTM Preview** (Tag Assistant): navigate, click "Book", scroll — see `page_view`, `click_book_now`, `scroll_depth`, `booking_step_completed` in the event list; consent checks pass.
+2. **GTM Preview** (Tag Assistant): navigate, click "Book", scroll — see `page_view`, `click_book_now`, `scroll_depth`, `booking_started`, `booking_step_viewed` in the event list; consent checks pass.
 3. **GA4 DebugView** (`GA4_DEBUG=1` on Preview): page views, funnel events, then a test-card booking → `purchase` arrives from the server with `transaction_id`.
 4. **Meta Events Manager → Test events**: PageView, ViewContent, then Purchase received twice (Browser + Server) and marked **Deduplicated**.
 5. **TikTok Events Manager → Test events**, **Reddit Events Manager → Test mode**, **X Events Manager → event activity**: same check.

@@ -40,6 +40,8 @@ export interface DeliveryContext {
   items: DeliveryItem[];
   /** Public-safe transaction reference (the purchase event ID, never an order number or Stripe ID). */
   transactionId: string | null;
+  /** One-way hash of the booking ID (same value the browser sends as booking_id). */
+  bookingRef?: string | null;
   pageUrl: string | null;
   clickIds: Record<string, string>;
   vendorIds: Record<string, string>;
@@ -74,6 +76,8 @@ function ga4(ctx: DeliveryContext): Built {
     params.affiliation = 'ZAYRO Studios';
     if (ctx.taxCents !== null) params.tax = dollars(ctx.taxCents);
   }
+  if (ctx.bookingRef) params.booking_id = ctx.bookingRef;
+  params.studio_name = 'Zayro Studio';
   if (ctx.items.length) params.items = ctx.items.map((i) => ({ item_id: i.id, item_name: i.name, item_category: i.category, quantity: i.quantity, price: dollars(i.priceCents) }));
   const host = c.debug ? 'https://www.google-analytics.com/debug/mp/collect' : 'https://www.google-analytics.com/mp/collect';
   const url = `${host}?measurement_id=${encodeURIComponent(c.measurementId)}&api_secret=${encodeURIComponent(c.apiSecret)}`;

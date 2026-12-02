@@ -57,6 +57,39 @@ export function vendorSwitchOn(): boolean {
   return parseVendorSwitch(process.env.ANALYTICS_VENDORS_ENABLED);
 }
 
+/**
+ * Per-provider kill switch: ANALYTICS_DISABLED_PROVIDERS=meta,tiktok turns
+ * those providers off (browser tag and server API) while keeping their IDs.
+ * Keys: gtm, ga4, google_ads, meta, meta_funnel (Meta custom funnel events
+ * only), reddit, pinterest, tiktok, x.
+ */
+export const ANALYTICS_PROVIDERS = ['gtm', 'ga4', 'google_ads', 'meta', 'meta_funnel', 'reddit', 'pinterest', 'tiktok', 'x'] as const;
+export type AnalyticsProvider = (typeof ANALYTICS_PROVIDERS)[number];
+
+export function disabledProviders(): Set<AnalyticsProvider> {
+  const raw = env('ANALYTICS_DISABLED_PROVIDERS').toLowerCase();
+  return new Set(raw.split(/[\s,]+/).filter((p): p is AnalyticsProvider => (ANALYTICS_PROVIDERS as readonly string[]).includes(p)));
+}
+
+export function providerEnabled(p: AnalyticsProvider): boolean {
+  return !disabledProviders().has(p);
+}
+
+const DESTINATION_PROVIDER: Record<Destination, AnalyticsProvider> = {
+  ga4: 'ga4',
+  google_ads: 'google_ads',
+  meta_pixel: 'meta',
+  meta_capi: 'meta',
+  reddit_pixel: 'reddit',
+  reddit_capi: 'reddit',
+  pinterest_tag: 'pinterest',
+  pinterest_capi: 'pinterest',
+  tiktok_pixel: 'tiktok',
+  tiktok_events_api: 'tiktok',
+  x_pixel: 'x',
+  x_capi: 'x',
+};
+
 /** Owner-only status (Admin → Integrations): the switch, where it is effective, and the analytics secrets — booleans only. */
 export function analyticsOperationalStatus() {
   return {
@@ -87,15 +120,21 @@ export interface PublicAnalyticsConfig {
   /** X Pixel ID and the Events Manager event IDs (tw-xxxxx-yyyyy) per event key. */
   xPixelId: string | null;
   xEventIds: Partial<Record<XEventKey, string>>;
+  /** Meta Pixel custom events for booking-funnel milestones (off with ANALYTICS_DISABLED_PROVIDERS=meta_funnel). */
+  metaFunnelEvents?: boolean;
+  /** Log every funnel event and its payload to the browser console (development, or ANALYTICS_DEBUG=1 on a preview). */
+  debug?: boolean;
 }
 
 export function publicAnalyticsConfig(): PublicAnalyticsConfig {
   const vendorsEnabled = vendorsAllowed();
-  const adsId = publicId('GOOGLE_ADS_CONVERSION_ID', 'NEXT_PUBLIC_GOOGLE_ADS_CONVERSION_ID');
-  const ga4Id = publicId('NEXT_PUBLIC_GA4_MEASUREMENT_ID', 'NEXT_PUBLIC_GOOGLE_ANALYTICS_ID');
+  const off = disabledProviders();
+  const on = (p: AnalyticsProvider) => vendorsEnabled && !off.has(p);
+  const adsId = on('google_ads') ? publicId('GOOGLE_ADS_CONVERSION_ID', 'NEXT_PUBLIC_GOOGLE_ADS_CONVERSION_ID') : null;
+  const ga4Id = on('ga4') ? publicId('NEXT_PUBLIC_GA4_MEASUREMENT_ID', 'NEXT_PUBLIC_GOOGLE_ANALYTICS_ID') : null;
   return {
     vendorsEnabled,
-    gtmId: vendorsEnabled ? publicId('NEXT_PUBLIC_GTM_CONTAINER_ID') : null,
+    gtmId: on('gtm') ? publicId('NEXT_PUBLIC_GTM_CONTAINER_ID') : null,
     ga4Id: vendorsEnabled ? ga4Id : null,
     ga4ServerSide: vendorsEnabled && !!ga4Id && isSet('GA4_API_SECRET'),
     googleAds:
@@ -109,12 +148,14 @@ export function publicAnalyticsConfig(): PublicAnalyticsConfig {
             },
           }
         : null,
-    metaPixelId: vendorsEnabled ? publicId('NEXT_PUBLIC_META_PIXEL_ID') : null,
-    redditPixelId: vendorsEnabled ? publicId('NEXT_PUBLIC_REDDIT_PIXEL_ID') : null,
-    pinterestTagId: vendorsEnabled ? publicId('NEXT_PUBLIC_PINTEREST_TAG_ID') : null,
-    tiktokPixelId: vendorsEnabled ? publicId('NEXT_PUBLIC_TIKTOK_PIXEL_ID') : null,
-    xPixelId: vendorsEnabled ? publicId('NEXT_PUBLIC_X_PIXEL_ID') : null,
-    xEventIds: vendorsEnabled ? xEventIds() : {},
+    metaPixelId: on('meta') ? publicId('NEXT_PUBLIC_META_PIXEL_ID') : null,
+    redditPixelId: on('reddit') ? publicId('NEXT_PUBLIC_REDDIT_PIXEL_ID') : null,
+    pinterestTagId: on('pinterest') ? publicId('NEXT_PUBLIC_PINTEREST_TAG_ID') : null,
+    tiktokPixelId: on('tiktok') ? publicId('NEXT_PUBLIC_TIKTOK_PIXEL_ID') : null,
+    xPixelId: on('x') ? publicId('NEXT_PUBLIC_X_PIXEL_ID') : null,
+    xEventIds: on('x') ? xEventIds() : {},
+    metaFunnelEvents: on('meta') && on('meta_funnel'),
+    debug: process.env.NODE_ENV === 'development' || flag('ANALYTICS_DEBUG'),
   };
 }
 
@@ -167,7 +208,7 @@ export function destinationStatus(destination: Destination): DestinationStatus {
 
 /** A server destination is active only when configured, allowed in this environment and transport is available. */
 export function serverDestinationActive(destination: Destination): boolean {
-  return DEST_INFO[destination].channel === 'server' && destinationStatus(destination).configured && vendorsAllowed();
+  return DEST_INFO[destination].channel === 'server' && destinationStatus(destination).configured && providerEnabled(DESTINATION_PROVIDER[destination]) && vendorsAllowed();
 }
 
 export function allDestinationStatuses(): DestinationStatus[] {

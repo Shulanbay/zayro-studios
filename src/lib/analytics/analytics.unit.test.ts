@@ -551,7 +551,7 @@ describe('vendor master switch', () => {
       for (const off of [undefined, '', '0', 'false', 'no']) {
         if (off === undefined) delete env.ANALYTICS_VENDORS_ENABLED;
         else env.ANALYTICS_VENDORS_ENABLED = off;
-        expect(publicAnalyticsConfig(), String(off)).toEqual({ vendorsEnabled: false, gtmId: null, ga4Id: null, ga4ServerSide: false, googleAds: null, metaPixelId: null, redditPixelId: null, pinterestTagId: null, tiktokPixelId: null, xPixelId: null, xEventIds: {} });
+        expect(publicAnalyticsConfig(), String(off)).toEqual({ vendorsEnabled: false, gtmId: null, ga4Id: null, ga4ServerSide: false, googleAds: null, metaPixelId: null, redditPixelId: null, pinterestTagId: null, tiktokPixelId: null, xPixelId: null, xEventIds: {}, metaFunnelEvents: false, debug: false });
         expect(serverDestinationActive('meta_capi')).toBe(false);
       }
       env.ANALYTICS_VENDORS_ENABLED = 'true';
