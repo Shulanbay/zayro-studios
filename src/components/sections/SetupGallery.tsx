@@ -12,7 +12,7 @@ import { createPortal } from 'react-dom';
 import Image from 'next/image';
 import type { SetupPhoto } from '@/lib/setupGallery';
 
-export default function SetupGallery({ name, photos, className = '' }: { name: string; photos: SetupPhoto[]; className?: string }) {
+export default function SetupGallery({ name, photos, className = '', startIndex = 0 }: { name: string; photos: SetupPhoto[]; className?: string; startIndex?: number }) {
   const [open, setOpen] = useState(false);
   const [index, setIndex] = useState(0);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -107,7 +107,7 @@ export default function SetupGallery({ name, photos, className = '' }: { name: s
                 onClick={() => setIndex(i)}
                 aria-label={`Photo ${i + 1}: ${p.alt}`}
                 aria-current={i === index ? 'true' : undefined}
-                className={`relative block h-14 w-20 overflow-hidden rounded-md border-2 ${i === index ? 'border-white' : 'border-transparent opacity-60 hover:opacity-100'}`}
+                className={`relative block h-14 w-20 overflow-hidden rounded-md border-2 p-0 ${i === index ? 'border-white' : 'border-transparent opacity-60 hover:opacity-100'}`}
               >
                 <Image src={p.src} alt="" fill sizes="80px" className="object-cover" />
               </button>
@@ -127,7 +127,7 @@ export default function SetupGallery({ name, photos, className = '' }: { name: s
         onClick={(e) => {
           e.preventDefault();
           e.stopPropagation();
-          setIndex(0);
+          setIndex(Math.min(Math.max(0, startIndex), count - 1));
           setOpen(true);
         }}
         className={`inline-flex items-center gap-2 rounded-full bg-white/90 px-3 py-1.5 text-xs font-bold text-zayro-dark shadow-sm backdrop-blur-sm transition-colors hover:bg-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-zayro-primary ${className}`}

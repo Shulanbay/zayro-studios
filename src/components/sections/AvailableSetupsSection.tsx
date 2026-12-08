@@ -1,7 +1,6 @@
-import Image from 'next/image';
 import Link from 'next/link';
 import Reveal from '@/components/ui/Reveal';
-import SetupGallery from '@/components/sections/SetupGallery';
+import SetupCard from '@/components/sections/SetupCard';
 import { POLICY_COPY } from '@/lib/policies';
 import type { PublicSetup } from '@/lib/setupCatalog';
 
@@ -41,44 +40,8 @@ export default function AvailableSetupsSection({ setups }: { setups: PublicSetup
             const capacity = capacityLabel(setup.capacity);
             return (
               <li key={setup.slug}>
-                <Reveal delayMs={index * 70} className="relative h-full">
-                  {setup.image && setup.gallery.length > 1 && (
-                    <div className="absolute right-4 top-4 z-10">
-                      <SetupGallery name={setup.name} photos={setup.gallery} />
-                    </div>
-                  )}
-                  <Link
-                    href={setup.bookingHref}
-                    aria-label={`Book the ${setup.name} podcast setup`}
-                    className="group block h-full overflow-hidden rounded-xl-plus border border-zayro-border bg-white shadow-soft transition-all duration-300 hover:-translate-y-1 hover:border-zayro-primary hover:shadow-lift motion-reduce:transition-none motion-reduce:hover:translate-y-0"
-                  >
-                    {setup.image && (
-                      <div className="relative aspect-[16/10] overflow-hidden bg-zayro-bg">
-                        <Image
-                          src={setup.image}
-                          alt={`${setup.name} podcast studio setup at ZAYRO Studios`}
-                          fill
-                          sizes="(min-width: 768px) 50vw, 100vw"
-                          className="object-cover transition-transform duration-500 group-hover:scale-[1.025] motion-reduce:transition-none"
-                          priority={index < 2}
-                        />
-                        {capacity && (
-                          <span className="absolute left-4 top-4 rounded-full bg-white/90 px-3 py-1.5 text-xs font-bold text-zayro-dark shadow-sm backdrop-blur-sm">
-                            {capacity}
-                          </span>
-                        )}
-                      </div>
-                    )}
-                    <div className="flex items-end justify-between gap-5 p-5 md:p-6">
-                      <div>
-                        <h3 className="text-2xl font-black text-zayro-dark mb-2">{setup.name}</h3>
-                        {setup.description && <p className="text-sm text-zayro-gray leading-relaxed">{setup.description}</p>}
-                      </div>
-                      <span className="shrink-0 text-2xl text-zayro-primary transition-transform group-hover:translate-x-1" aria-hidden="true">
-                        →
-                      </span>
-                    </div>
-                  </Link>
+                <Reveal delayMs={index * 70} className="h-full">
+                  <SetupCard setup={setup} capacity={capacity} priority={index < 2} />
                 </Reveal>
               </li>
             );

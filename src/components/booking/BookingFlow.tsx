@@ -2,8 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import Image from 'next/image';
-import SetupGallery from '@/components/sections/SetupGallery';
+import SetupSlides from '@/components/sections/SetupSlides';
 import type { SetupPhoto } from '@/lib/setupGallery';
 import { priceTerms, CATEGORY_LABELS, bookingCategories, formatDuration, formatPrice, isBookable, servicesInCategory, type CatalogService } from '@/lib/catalog';
 import { addDays, formatTimeLabel, todayInTz, wallTimeToUtc } from '@/lib/crm/time';
@@ -1041,45 +1040,44 @@ export default function BookingFlow({ packageBooking, onPackageBooked, onPackage
           </div>
         ) : (
           <ul className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            {setups.map((setup, i) => (
-              <li key={setup.id} className="relative">
-                {setup.image && (setup.gallery?.length ?? 0) > 1 && (
-                  <div className="absolute right-3 top-3 z-10">
-                    <SetupGallery name={setup.name} photos={setup.gallery!} />
-                  </div>
-                )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSetupLinkError(null);
-                    track(() => trackBookingEvent('booking_room_selected', { ...serviceParams(state.selectedService), room_id: setup.id, room_name: setup.name }));
-                    goTo(2, { setupId: setup.id });
-                  }}
-                  aria-pressed={state.setupId === setup.id}
-                  className={`card card-interactive !p-0 overflow-hidden text-left w-full h-full ${state.setupId === setup.id ? 'card-selected' : ''}`}
-                >
-                  {setup.image && (
-                    <span className="relative block aspect-[3/2] bg-zayro-bg">
-                      <Image
-                        src={setup.image}
-                        alt={`${setup.name} podcast setup`}
-                        fill
-                        sizes="(min-width: 768px) 50vw, 100vw"
-                        className="object-cover"
-                        priority={i < 2}
-                      />
-                    </span>
-                  )}
-                  <span className="block p-5">
-                    <span className="flex flex-wrap items-baseline justify-between gap-2">
-                      <span className="text-xl font-black text-zayro-dark">{setup.name}</span>
-                      {setup.seats ? <span className="text-sm font-semibold text-zayro-primary">{setup.seats} seats</span> : null}
-                    </span>
-                    {setup.description && <span className="block text-sm text-zayro-gray mt-1 whitespace-normal">{setup.description}</span>}
-                  </span>
-                </button>
-              </li>
-            ))}
+            {setups.map((setup, i) => {
+              const photos = (setup.gallery?.length ?? 0) > 1 ? setup.gallery! : setup.image ? [{ src: setup.image, alt: `${setup.name} podcast setup` }] : [];
+              return (
+                <li key={setup.id}>
+                  <SetupSlides
+                    name={setup.name}
+                    photos={photos}
+                    aspectClass="aspect-[3/2]"
+                    sizes="(min-width: 768px) 50vw, 100vw"
+                    priority={i < 2}
+                    galleryButtonClassName="right-3 top-3"
+                    className="h-full transition-transform duration-200 hover:-translate-y-1 motion-reduce:transition-none motion-reduce:hover:translate-y-0"
+                  >
+                    {(media) => (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSetupLinkError(null);
+                          track(() => trackBookingEvent('booking_room_selected', { ...serviceParams(state.selectedService), room_id: setup.id, room_name: setup.name }));
+                          goTo(2, { setupId: setup.id });
+                        }}
+                        aria-pressed={state.setupId === setup.id}
+                        className={`card card-interactive !p-0 overflow-hidden text-left w-full h-full ![transform:none] ${state.setupId === setup.id ? 'card-selected' : ''}`}
+                      >
+                        {photos.length > 0 && <span className="relative block aspect-[3/2] bg-zayro-bg">{media}</span>}
+                        <span className="block p-5">
+                          <span className="flex flex-wrap items-baseline justify-between gap-2">
+                            <span className="text-xl font-black text-zayro-dark">{setup.name}</span>
+                            {setup.seats ? <span className="text-sm font-semibold text-zayro-primary">{setup.seats} seats</span> : null}
+                          </span>
+                          {setup.description && <span className="block text-sm text-zayro-gray mt-1 whitespace-normal">{setup.description}</span>}
+                        </span>
+                      </button>
+                    )}
+                  </SetupSlides>
+                </li>
+              );
+            })}
           </ul>
         )}
       </>
