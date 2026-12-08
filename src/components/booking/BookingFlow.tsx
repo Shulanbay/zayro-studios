@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
+import SetupGallery from '@/components/sections/SetupGallery';
+import type { SetupPhoto } from '@/lib/setupGallery';
 import { priceTerms, CATEGORY_LABELS, bookingCategories, formatDuration, formatPrice, isBookable, servicesInCategory, type CatalogService } from '@/lib/catalog';
 import { addDays, formatTimeLabel, todayInTz, wallTimeToUtc } from '@/lib/crm/time';
 import { EDITING_CHOICES, EDITING_LABELS, MAX_GUESTS, MAX_PEOPLE, RECORDING_TYPES, intakeFields, parseIntake } from '@/lib/bookingOptions';
@@ -50,6 +52,7 @@ interface StudioSetup {
   description: string | null;
   seats: number | null;
   image: string | null;
+  gallery?: SetupPhoto[];
 }
 
 interface Pricing {
@@ -1039,7 +1042,12 @@ export default function BookingFlow({ packageBooking, onPackageBooked, onPackage
         ) : (
           <ul className="grid grid-cols-1 md:grid-cols-2 gap-6">
             {setups.map((setup, i) => (
-              <li key={setup.id}>
+              <li key={setup.id} className="relative">
+                {setup.image && (setup.gallery?.length ?? 0) > 1 && (
+                  <div className="absolute right-3 top-3 z-10">
+                    <SetupGallery name={setup.name} photos={setup.gallery!} />
+                  </div>
+                )}
                 <button
                   type="button"
                   onClick={() => {

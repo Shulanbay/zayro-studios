@@ -62,10 +62,10 @@ const localBusinessJsonLd = {
   ...(BUSINESS_PHONE ? { telephone: BUSINESS_PHONE } : {}),
   priceRange: '$$$',
   image: [
-    'https://zayro.studio/setups/sofa-lounge.webp',
+    'https://zayro.studio/setups/sofa-lounge-studio.webp',
     'https://zayro.studio/setups/conversation-corner.webp',
     'https://zayro.studio/setups/conference-table.webp',
-    'https://zayro.studio/setups/bookshelf.webp',
+    'https://zayro.studio/setups/bookshelf-studio.webp',
   ],
   address: {
     '@type': 'PostalAddress',

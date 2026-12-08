@@ -92,7 +92,7 @@ describe('landing page blocks', () => {
   it('allows only safe links and images', () => {
     for (const ok of ['/booking', '/booking?category=tour', '#contact', 'https://wa.me/12125550100', 'tel:+1 212 555 0100', 'mailto:hello@zayro.studio', '']) expect(safeHref.safeParse(ok).success, ok).toBe(true);
     for (const bad of ['javascript:alert(1)', 'http://example.com', '//evil.test', 'data:text/html,x', 'vbscript:x']) expect(safeHref.safeParse(bad).success, bad).toBe(false);
-    expect(safeImage.safeParse('/setups/sofa-lounge.webp').success).toBe(true);
+    expect(safeImage.safeParse('/setups/sofa-lounge-studio.webp').success).toBe(true);
     expect(safeImage.safeParse('javascript:alert(1)').success).toBe(false);
     expect(safeImage.safeParse('/setups/x.html').success).toBe(false);
   });

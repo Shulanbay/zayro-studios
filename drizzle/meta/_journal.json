@@ -169,6 +169,13 @@
       "when": 1791532800000,
       "tag": "0023_marketing_hub",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "5",
+      "when": 1791619200000,
+      "tag": "0024_real_setup_photos",
+      "breakpoints": true
     }
   ]
 }

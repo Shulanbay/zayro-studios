@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { findBookableService } from '@/lib/catalogData';
 import { listSetupsForCategory } from '@/lib/bookingQuote';
+import { setupGallery } from '@/lib/setupGallery';
 
 export const dynamic = 'force-dynamic';
 
@@ -21,6 +22,7 @@ export async function GET(request: NextRequest) {
         description: s.description,
         seats: s.capacity,
         image: typeof (s.metadata as { image?: unknown })?.image === 'string' ? (s.metadata as { image: string }).image : null,
+        gallery: setupGallery(s.metadata, `${s.name} setup at ZAYRO Studios`),
       })),
       { headers: { 'Cache-Control': 'no-store' } }
     );

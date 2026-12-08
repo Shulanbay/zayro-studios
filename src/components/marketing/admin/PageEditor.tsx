@@ -98,7 +98,7 @@ const FIELDS: Record<BlockType, { fields: FieldDef[]; list?: ListDef }> = {
   text: { fields: [{ key: 'heading', kind: 'text' }, { key: 'body', kind: 'textarea' }] },
 };
 
-const SITE_IMAGES = ['/setups/sofa-lounge.webp', '/setups/conversation-corner.webp', '/setups/conference-table.webp', '/setups/bookshelf.webp'];
+const SITE_IMAGES = ['/setups/sofa-lounge-studio.webp', '/setups/conversation-corner.webp', '/setups/conference-table.webp', '/setups/bookshelf-studio.webp'];
 
 type Any = Record<string, unknown>;
 

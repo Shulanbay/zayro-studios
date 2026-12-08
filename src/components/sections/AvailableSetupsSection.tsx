@@ -1,6 +1,7 @@
 import Image from 'next/image';
 import Link from 'next/link';
 import Reveal from '@/components/ui/Reveal';
+import SetupGallery from '@/components/sections/SetupGallery';
 import { POLICY_COPY } from '@/lib/policies';
 import type { PublicSetup } from '@/lib/setupCatalog';
 
@@ -40,7 +41,12 @@ export default function AvailableSetupsSection({ setups }: { setups: PublicSetup
             const capacity = capacityLabel(setup.capacity);
             return (
               <li key={setup.slug}>
-                <Reveal delayMs={index * 70}>
+                <Reveal delayMs={index * 70} className="relative h-full">
+                  {setup.image && setup.gallery.length > 1 && (
+                    <div className="absolute right-4 top-4 z-10">
+                      <SetupGallery name={setup.name} photos={setup.gallery} />
+                    </div>
+                  )}
                   <Link
                     href={setup.bookingHref}
                     aria-label={`Book the ${setup.name} podcast setup`}

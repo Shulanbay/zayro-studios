@@ -580,7 +580,7 @@ describe('studio setups', () => {
     const setupsRoute = await import('@/app/api/booking/setups/route');
     const list = await (await setupsRoute.GET(new NextRequest(`http://localhost/api/booking/setups?service_id=${ids['Podcast Pro']}`))).json();
     expect(list.map((s: any) => s.name)).toEqual(['Sofa Lounge', 'Conversation Corner', 'Conference Table Setup', 'Bookshelf Setup']);
-    expect(list[0]).toMatchObject({ seats: 4, image: '/setups/sofa-lounge.webp' });
+    expect(list[0]).toMatchObject({ seats: 4, image: '/setups/sofa-lounge-studio.webp' });
 
     const body = (setup_id?: number) => ({
       customer_email: 'setup@example.com',

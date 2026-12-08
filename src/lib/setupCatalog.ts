@@ -1,5 +1,6 @@
 import type { Setup } from './db/schema';
 import { listSetupsForCategory } from './bookingQuote';
+import { setupGallery, type SetupPhoto } from './setupGallery';
 
 /**
  * The public setup catalog, read from the same `setups` table (and the same
@@ -13,6 +14,8 @@ export interface PublicSetup {
   description: string | null;
   capacity: number | null;
   image: string | null;
+  /** Extra photos (metadata.gallery); empty when the setup has none. */
+  gallery: SetupPhoto[];
   bookingHref: string;
 }
 
@@ -28,6 +31,7 @@ export function toPublicSetup(setup: Setup, category: string): PublicSetup {
     description: setup.description,
     capacity: setup.capacity,
     image: typeof image === 'string' && image.startsWith('/') ? image : null,
+    gallery: setupGallery(setup.metadata, `${setup.name} setup at ZAYRO Studios`),
     bookingHref: setupBookingHref(category, setup.slug),
   };
 }
