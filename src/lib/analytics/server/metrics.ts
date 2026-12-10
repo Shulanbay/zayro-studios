@@ -160,15 +160,22 @@ export async function timeSeries(range: DateRange) {
   return out;
 }
 
-export async function funnel(range: DateRange, steps: FunnelStep[]) {
+/**
+ * Step counts for one funnel. `scope` narrows it to matching sessions:
+ * `sessions` is a condition on analytics_sessions (alias s), `events` one on
+ * analytics_events (no alias) — see reports.funnelScope.
+ */
+export async function funnel(range: DateRange, steps: FunnelStep[], scope?: { sessions: SQL; events: SQL }) {
   const { start, end } = bounds(range);
   const counts = rowsOf<{ event_name: string; sessions: number; events: number; bookings: number }>(
     await db.execute(sql`
       SELECT event_name, count(DISTINCT session_id)::int AS sessions, count(*)::int AS events, count(DISTINCT booking_id)::int AS bookings
-        FROM analytics_events WHERE occurred_at >= ${start} AND occurred_at < ${end} GROUP BY event_name`)
+        FROM analytics_events WHERE occurred_at >= ${start} AND occurred_at < ${end} AND ${scope?.events ?? sql`true`} GROUP BY event_name`)
   );
   const byName = new Map(counts.map((c) => [c.event_name, c]));
-  const [sessions] = rowsOf<{ n: number }>(await db.execute(sql`SELECT count(*)::int AS n FROM analytics_sessions WHERE started_at >= ${start} AND started_at < ${end}`));
+  const [sessions] = rowsOf<{ n: number }>(
+    await db.execute(sql`SELECT count(*)::int AS n FROM analytics_sessions s WHERE s.started_at >= ${start} AND s.started_at < ${end} AND ${scope?.sessions ?? sql`true`}`)
+  );
   return steps.map((s) => {
     const c = byName.get(s.event);
     const value =
@@ -177,7 +184,8 @@ export async function funnel(range: DateRange, steps: FunnelStep[]) {
   });
 }
 
-export const funnels = (range: DateRange) => Promise.all([funnel(range, BOOKING_FUNNEL), funnel(range, TOUR_FUNNEL), funnel(range, CONTACT_FUNNEL)]);
+export const funnels = (range: DateRange, scope?: { sessions: SQL; events: SQL }) =>
+  Promise.all([funnel(range, BOOKING_FUNNEL, scope), funnel(range, TOUR_FUNNEL, scope), funnel(range, CONTACT_FUNNEL, scope)]);
 
 export interface PlatformRow {
   platform: Platform | 'unattributed';

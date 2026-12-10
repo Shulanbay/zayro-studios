@@ -849,5 +849,6 @@ export const utmLinks = pgTable('utm_links', {
   utm_campaign: varchar('utm_campaign', { length: 150 }),
   created_by: varchar('created_by', { length: 255 }),
   created_at: createdAt(),
+  archived_at: timestamp('archived_at', { withTimezone: true }),
 });
 export type UtmLink = typeof utmLinks.$inferSelect;

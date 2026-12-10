@@ -363,7 +363,52 @@ export function deviceCategory(ua: string | null | undefined): 'desktop' | 'mobi
   return 'other';
 }
 
-const BOT_UA = /bot|crawl|spider|slurp|bingpreview|facebookexternalhit|embedly|quora link preview|whatsapp|telegrambot|discordbot|preview|headless|phantomjs|puppeteer|playwright|selenium|lighthouse|pagespeed|gtmetrix|pingdom|uptime|statuscake|monitor|vercel|curl|wget|python-requests|axios|node-fetch|go-http-client|java\/|okhttp|postman|insomnia|stripe/i;
+/**
+ * Browser family from a User-Agent; only the family is stored. In-app
+ * browsers come first: ad traffic from Instagram, Facebook or TikTok opens
+ * there and behaves differently from Safari or Chrome.
+ */
+export function browserFamily(ua: string | null | undefined): string {
+  if (!ua) return 'Other';
+  const rules: [RegExp, string][] = [
+    [/Instagram/i, 'Instagram app'],
+    [/FBAN|FBAV|FB_IAB|FBIOS/i, 'Facebook app'],
+    [/musical_ly|BytedanceWebview|TikTok/i, 'TikTok app'],
+    [/Snapchat/i, 'Snapchat app'],
+    [/LinkedInApp/i, 'LinkedIn app'],
+    [/Pinterest/i, 'Pinterest app'],
+    [/Edg\//i, 'Edge'],
+    [/OPR\/|Opera/i, 'Opera'],
+    [/SamsungBrowser/i, 'Samsung Internet'],
+    [/Firefox|FxiOS/i, 'Firefox'],
+    [/CriOS|Chrome\//i, 'Chrome'],
+    [/Safari\//i, 'Safari'],
+  ];
+  return rules.find(([re]) => re.test(ua))?.[1] ?? 'Other';
+}
+
+/** Operating-system family from a User-Agent (family only, no version). */
+export function osFamily(ua: string | null | undefined): string {
+  if (!ua) return 'Other';
+  if (/iPhone|iPad|iPod/i.test(ua)) return 'iOS';
+  if (/Android/i.test(ua)) return 'Android';
+  if (/Windows/i.test(ua)) return 'Windows';
+  if (/CrOS/i.test(ua)) return 'ChromeOS';
+  if (/Macintosh|Mac OS X/i.test(ua)) return 'macOS';
+  if (/Linux/i.test(ua)) return 'Linux';
+  return 'Other';
+}
+
+/** Country (ISO 3166-1 alpha-2) and region (ISO 3166-2 subdivision code) from the hosting edge's geo headers; nothing finer. */
+export function edgeGeo(headers: Headers): { country: string | null; region: string | null } {
+  const country = (headers.get('x-vercel-ip-country') ?? '').trim().toUpperCase();
+  // Region codes are plain ASCII; anything URL-encoded or odd is simply dropped.
+  const region = (headers.get('x-vercel-ip-country-region') ?? '').trim().toUpperCase();
+  const okCountry = /^[A-Z]{2}$/.test(country) && country !== 'XX' ? country : null;
+  return { country: okCountry, region: okCountry && /^[A-Z0-9]{1,3}$/.test(region) ? region : null };
+}
+
+const BOT_UA =/bot|crawl|spider|slurp|bingpreview|facebookexternalhit|embedly|quora link preview|whatsapp|telegrambot|discordbot|preview|headless|phantomjs|puppeteer|playwright|selenium|lighthouse|pagespeed|gtmetrix|pingdom|uptime|statuscake|monitor|vercel|curl|wget|python-requests|axios|node-fetch|go-http-client|java\/|okhttp|postman|insomnia|stripe/i;
 
 export function isBotUserAgent(ua: string | null | undefined): boolean {
   if (!ua || ua.length < 20) return true;

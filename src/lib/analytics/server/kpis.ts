@@ -3,7 +3,7 @@ import { db } from '@/lib/db';
 import { rowsOf } from '@/lib/db/types';
 import { addDays, daysBetween, wallTimeToUtc } from '@/lib/crm/time';
 import type { DateRange } from '@/lib/crm/metrics';
-import { PLATFORM_LABELS, type Platform } from '../attribution';
+import { PLATFORM_LABELS, sanitizePath, type Platform } from '../attribution';
 import { ATTRIBUTION_MODELS, type AttributionModel } from './metrics';
 import { spendByCampaign } from '@/lib/marketing/spend';
 
@@ -30,10 +30,13 @@ export interface KpiFilters {
   source?: string;
   campaign?: string;
   serviceId?: number;
+  /** Landing page path of the session (normalized, no query string). */
+  landing?: string;
+  device?: 'desktop' | 'mobile' | 'tablet' | 'other';
 }
 
 /** Cleans filter values from the query string (allowlisted characters, bounded length). */
-export function parseFilters(sp: { platform?: string; source?: string; campaign?: string; service?: string }): KpiFilters {
+export function parseFilters(sp: { platform?: string; source?: string; campaign?: string; service?: string; landing?: string; device?: string }): KpiFilters {
   const clean = (v: string | undefined) => {
     const s = (v ?? '').trim();
     return s && s.length <= 150 && /^[A-Za-z0-9 _.:/&+()'-]+$/.test(s) ? s : undefined;
@@ -44,11 +47,13 @@ export function parseFilters(sp: { platform?: string; source?: string; campaign?
     source: clean(sp.source)?.toLowerCase(),
     campaign: clean(sp.campaign),
     serviceId: Number.isInteger(service) && service > 0 ? service : undefined,
+    landing: sanitizePath(sp.landing) ?? undefined,
+    device: (['desktop', 'mobile', 'tablet', 'other'] as const).find((d) => d === sp.device),
   };
 }
 
 export function hasFilters(f: KpiFilters): boolean {
-  return !!(f.platform || f.source || f.campaign || f.serviceId);
+  return !!(f.platform || f.source || f.campaign || f.serviceId || f.landing || f.device);
 }
 
 /** The period of the same length immediately before `range`. */
@@ -71,11 +76,13 @@ function bounds(range: DateRange) {
 }
 
 /** A jsonb column that may hold a double-encoded JSON string on older rows, as an object. */
-const asObject = (expr: string) => sql.raw(`(CASE WHEN jsonb_typeof(${expr}) = 'string' THEN (${expr} #>> '{}')::jsonb ELSE ${expr} END)`);
+export const asObject = (expr: string) => sql.raw(`(CASE WHEN jsonb_typeof(${expr}) = 'string' THEN (${expr} #>> '{}')::jsonb ELSE ${expr} END)`);
 
 /** Session-level filter (alias s = analytics_sessions). */
-function sessionFilter(f: KpiFilters): SQL {
+export function sessionFilter(f: KpiFilters): SQL {
   const parts: SQL[] = [sql`true`];
+  if (f.landing) parts.push(sql`s.landing_path = ${f.landing}`);
+  if (f.device) parts.push(sql`coalesce(s.device_category, 'other') = ${f.device}`);
   if (f.platform) parts.push(sql`s.platform = ${f.platform}`);
   if (f.source) parts.push(sql`lower(s.session_source) = ${f.source}`);
   if (f.campaign) parts.push(sql`s.session_campaign = ${f.campaign}`);
@@ -98,6 +105,12 @@ function bookingFilter(f: KpiFilters, model: AttributionModel, bookingIdExpr: SQ
     parts.push(sql`EXISTS (SELECT 1 FROM analytics_attributions fa WHERE ${sql.join(inner, sql` AND `)})`);
   }
   if (f.serviceId) parts.push(sql`EXISTS (SELECT 1 FROM bookings fb WHERE fb.id = ${bookingIdExpr} AND fb.service_id = ${f.serviceId})`);
+  if (f.landing || f.device) {
+    const inner: SQL[] = [sql`fa.booking_id = ${bookingIdExpr}`];
+    if (f.landing) inner.push(sql`fs.landing_path = ${f.landing}`);
+    if (f.device) inner.push(sql`coalesce(fs.device_category, 'other') = ${f.device}`);
+    parts.push(sql`EXISTS (SELECT 1 FROM analytics_attributions fa JOIN analytics_sessions fs ON fs.id = fa.session_id WHERE ${sql.join(inner, sql` AND `)})`);
+  }
   return sql.join(parts, sql` AND `);
 }
 

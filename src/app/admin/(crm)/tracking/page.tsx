@@ -2,7 +2,10 @@ import { redirect } from 'next/navigation';
 import { getAdminContext } from '@/lib/crm/auth';
 import { Card, Forbidden, PageHeader } from '@/components/crm/ui';
 import { getAdminI18n } from '@/lib/i18n/server';
-import { vendorsAllowed } from '@/lib/analytics/server/config';
+import { allDestinationStatuses, analyticsOperationalStatus, vendorsAllowed } from '@/lib/analytics/server/config';
+import { deliveryHealth } from '@/lib/analytics/server/metrics';
+import { addDays, todayInTz } from '@/lib/crm/time';
+import { DeliveryStatus } from '@/components/crm/analyticsReports';
 import { getPublishedLanding } from '@/lib/marketing/pages';
 import { cleanVerificationTags } from '@/lib/marketing/scripts';
 import { builtInTags, customCodeEnvironmentAllowed, getMarketingSettings } from '@/lib/marketing/settings';
@@ -14,8 +17,10 @@ export default async function TrackingPage() {
   const admin = await getAdminContext();
   if (!admin) redirect('/admin/login');
   if (!admin.can('marketing.scripts')) return <Forbidden what="tracking code" />;
-  const { t, f } = getAdminI18n(admin);
-  const [s, home] = await Promise.all([getMarketingSettings(), getPublishedLanding('home')]);
+  const i18n = getAdminI18n(admin);
+  const { t, f } = i18n;
+  const today = todayInTz();
+  const [s, home, health] = await Promise.all([getMarketingSettings(), getPublishedLanding('home'), deliveryHealth({ from: addDays(today, -29), to: today })]);
   const env = customCodeEnvironmentAllowed();
   const builtIn = builtInTags();
   const vendors = vendorsAllowed();
@@ -70,6 +75,23 @@ export default async function TrackingPage() {
             </ul>
           </Card>
         </aside>
+      </div>
+      <div className="mt-4">
+        <DeliveryStatus
+          i18n={i18n}
+          statuses={allDestinationStatuses()}
+          health={health}
+          ownerView={admin.can('integrations.read')}
+          canRetry={admin.can('integrations.retry')}
+          vendorsOff={!analyticsOperationalStatus().activeInThisEnvironment}
+        />
+        {admin.can('analytics.read') && (
+          <p className="text-sm">
+            <a className="underline" href="/admin/analytics?tab=diagnostics">
+              {t('reports.delivery.link')}
+            </a>
+          </p>
+        )}
       </div>
     </>
   );

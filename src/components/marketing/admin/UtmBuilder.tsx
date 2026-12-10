@@ -10,6 +10,7 @@ import { useMemo, useState } from 'react';
 import { ActionButton, callApi, useApiMessage, useToast } from '@/components/crm/client';
 import { useI18n } from '@/components/crm/i18n';
 import { useRouter } from 'next/navigation';
+import { looksLikePii } from '@/lib/analytics/attribution';
 
 type Preset = { key: string; source: string; medium: string; macros?: { campaign?: string; content?: string; term?: string; id?: string } };
 
@@ -45,9 +46,10 @@ export interface SavedLink {
   platform: string | null;
   created_by: string | null;
   created_at: string;
+  archived: boolean;
 }
 
-export default function UtmBuilder({ origin, paths, saved }: { origin: string; paths: string[]; saved: SavedLink[] }) {
+export default function UtmBuilder({ origin, paths, saved, q, showArchived }: { origin: string; paths: string[]; saved: SavedLink[]; q: string; showArchived: boolean }) {
   const { t, f } = useI18n();
   const toast = useToast();
   const router = useRouter();
@@ -85,6 +87,7 @@ export default function UtmBuilder({ origin, paths, saved }: { origin: string; p
     if (!v.source.trim()) problems.push('source');
     if (!v.medium.trim()) problems.push('medium');
     if (!v.campaign.trim()) problems.push('campaign');
+    if ([v.source, v.medium, v.campaign, v.content, v.term, name].some((x) => x && looksLikePii(x))) problems.push('pii');
     for (const x of [v.source, v.medium, v.campaign, v.content, v.term]) if (x && !isMacro(x) && x !== clean(x)) problems.push('naming');
     if (!u) return { url: '', problems };
     const params: [string, string][] = [
@@ -105,7 +108,7 @@ export default function UtmBuilder({ origin, paths, saved }: { origin: string; p
     const [beforeHash, hash] = head.split('#');
     const out = `${beforeHash}${extra ? (beforeHash.includes('?') ? '&' : '?') + extra : ''}${hash !== undefined ? `#${hash}` : ''}`;
     return { url: out, problems: [...new Set(problems)] };
-  }, [base, v]);
+  }, [base, v, name]);
 
   const copy = async (text: string) => {
     try {
@@ -223,8 +226,21 @@ export default function UtmBuilder({ origin, paths, saved }: { origin: string; p
 
       <section className="card">
         <h2 className="text-base font-semibold mb-3">{t('utm.library', { n: f.number(saved.length) })}</h2>
+        <form method="get" role="search" className="flex flex-wrap items-end gap-2 mb-3">
+          <label className="block flex-1 min-w-[200px]">
+            <span className="field-label">{t('utm.search')}</span>
+            <input name="q" defaultValue={q} maxLength={100} placeholder={t('utm.searchPlaceholder')} />
+          </label>
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" name="archived" value="1" defaultChecked={showArchived} />
+            {t('utm.showArchived')}
+          </label>
+          <button type="submit" className="crm-btn">
+            {t('utm.search')}
+          </button>
+        </form>
         {saved.length === 0 ? (
-          <p className="text-sm text-zayro-gray">{t('utm.libraryEmpty')}</p>
+          <p className="text-sm text-zayro-gray">{q || showArchived ? t('utm.noMatches') : t('utm.libraryEmpty')}</p>
         ) : (
           <ul className="grid gap-2">
             {saved.map((l) => (
@@ -233,11 +249,13 @@ export default function UtmBuilder({ origin, paths, saved }: { origin: string; p
                   <span className="font-semibold break-words min-w-0">
                     {l.name}
                     {l.platform && <span className="text-xs font-normal text-zayro-gray"> · {t.dynamic(`utm.presets.${l.platform}`, l.platform)}</span>}
+                    {l.archived && <span className="crm-badge ml-2 bg-slate-100 text-slate-600 border-slate-200">{t('utm.archived')}</span>}
                   </span>
                   <div className="flex gap-1">
                     <button type="button" className="crm-btn crm-btn-sm" onClick={() => void copy(l.url)}>
                       {t('utm.copy')}
                     </button>
+                    <ActionButton url="/api/admin/utm-links" method="PATCH" body={{ id: l.id, archived: !l.archived }} label={l.archived ? t('utm.restore') : t('utm.archive')} className="crm-btn crm-btn-sm" />
                     <ActionButton url={`/api/admin/utm-links?id=${l.id}`} method="DELETE" label={t('common.actions.delete')} className="crm-btn crm-btn-sm" confirm={{ title: t('utm.deleteTitle'), body: l.name, confirmLabel: t('common.actions.delete'), danger: true }} />
                   </div>
                 </div>

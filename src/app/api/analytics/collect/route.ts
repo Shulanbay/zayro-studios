@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { clientIp, enforceRateLimit } from '@/lib/crm/rateLimit';
-import { isBotUserAgent } from '@/lib/analytics/attribution';
+import { edgeGeo, isBotUserAgent } from '@/lib/analytics/attribution';
 import { CONSENT_COOKIE, applyGpc, currentConsent, gpcFromHeaders } from '@/lib/analytics/consent';
 import { cleanDispatchDestinations, cleanTouch, cleanVendorIds, collectBodySchema, MAX_BODY_BYTES, validateEvent, type ValidEvent } from '@/lib/analytics/validation';
 import { isInternalIp } from '@/lib/analytics/server/config';
@@ -82,7 +82,9 @@ export async function POST(request: NextRequest) {
       touch: cleanTouch(body.touch, ownHost),
       vendorIds: cleanVendorIds(body.vendorIds),
       userAgent: ua,
+      geo: edgeGeo(request.headers),
       path: valid[0]?.path ?? null,
+      exitPath: valid.filter((e) => e.name === 'page_view').pop()?.path ?? null,
     });
     if (valid.length) await recordBrowserEvents(valid, visit, consent);
     if (body.dispatch && consent?.advertising) await recordBrowserDispatch(body.dispatch.eventId.toLowerCase(), cleanDispatchDestinations(body.dispatch.destinations));

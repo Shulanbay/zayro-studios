@@ -180,7 +180,19 @@ describe('permissions', () => {
     ];
     for (const [label, call] of calls) expect((await call()).status, label).toBe(403);
     // The UTM builder is an aggregate tool analysts may use.
-    expect((await utmRoute.POST(admin('POST', '/api/admin/utm-links', { name: 'Meta spring', url: 'https://zayro.studio/?utm_source=facebook&utm_campaign={{campaign.name}}', platform: 'meta' }))).status).toBe(200);
+    const saved = await utmRoute.POST(admin('POST', '/api/admin/utm-links', { name: 'Meta spring', url: 'https://zayro.studio/?utm_source=facebook&utm_campaign={{campaign.name}}&utm_id=120211234567890', platform: 'meta' }));
+    expect(saved.status).toBe(200);
+    const { id } = await saved.json();
+    // Personal data never goes into a link (ads show it to everyone).
+    for (const url of ['https://zayro.studio/?utm_source=facebook&utm_campaign=ada%40example.com', 'https://zayro.studio/?utm_source=sms&utm_content=%2B12125550110'])
+      expect((await utmRoute.POST(admin('POST', '/api/admin/utm-links', { name: 'x', url }))).status, url).toBe(400);
+    expect((await utmRoute.POST(admin('POST', '/api/admin/utm-links', { name: 'for jane@example.com', url: 'https://zayro.studio/?utm_source=a' }))).status).toBe(400);
+    // Archive and restore keep the link (history), toggling archived_at only.
+    expect((await utmRoute.PATCH(admin('PATCH', '/api/admin/utm-links', { id, archived: true }))).status).toBe(200);
+    expect((await pg.query('SELECT archived_at IS NOT NULL AS a FROM utm_links WHERE id = $1', [id])).rows[0]).toEqual({ a: true });
+    expect((await utmRoute.PATCH(admin('PATCH', '/api/admin/utm-links', { id, archived: false }))).status).toBe(200);
+    expect((await pg.query('SELECT archived_at IS NOT NULL AS a FROM utm_links WHERE id = $1', [id])).rows[0]).toEqual({ a: false });
+    expect((await utmRoute.PATCH(admin('PATCH', '/api/admin/utm-links', { id: '00000000-0000-4000-8000-000000000000', archived: true }))).status).toBe(404);
   });
 
   it('Studio Manager works leads but cannot edit pages or tracking code', async () => {

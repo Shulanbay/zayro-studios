@@ -1,7 +1,7 @@
 import { sql } from 'drizzle-orm';
 import { db } from '@/lib/db';
 import { rowsOf, type Executor } from '@/lib/db/types';
-import { attributeTouches, classifyTouch, deviceCategory, SESSION_TIMEOUT_MINUTES, type ClickIdKey, type TouchRecord } from '../attribution';
+import { attributeTouches, browserFamily, classifyTouch, deviceCategory, osFamily, SESSION_TIMEOUT_MINUTES, type ClickIdKey, type TouchRecord } from '../attribution';
 import { EVENT_VERSION, type ServerEventName } from '../catalog';
 import type { ConsentState } from '../consent';
 import type { CleanTouch, ValidEvent } from '../validation';
@@ -74,6 +74,10 @@ export async function resolveVisit(input: {
   touch: CleanTouch | null;
   vendorIds: Record<string, string>;
   userAgent: string | null;
+  /** Path of the last page view in this request (the session's exit page so far). */
+  exitPath?: string | null;
+  /** Coarse geography from the hosting edge (country / region codes only). */
+  geo?: { country: string | null; region: string | null };
   path: string | null;
   now?: Date;
 }): Promise<Visit | null> {
@@ -134,7 +138,7 @@ export async function resolveVisit(input: {
     const vendor = { ...decryptJson(existing.vendor_ids_encrypted), ...allowedVendor };
     const clicks = clickEnc ? { ...decryptJson(existing.click_ids_encrypted), ...(input.touch?.clickIds as Record<string, string>) } : null;
     await db.execute(sql`
-      UPDATE analytics_sessions SET last_seen_at = ${now}, exit_path = coalesce(${input.path}, exit_path),
+      UPDATE analytics_sessions SET last_seen_at = ${now}, exit_path = coalesce(${input.exitPath ?? null}, exit_path),
         consent_advertising = ${ad},
         vendor_ids_encrypted = ${Object.keys(allowedVendor).length ? encryptJson(vendor) : sql`vendor_ids_encrypted`},
         click_ids_encrypted = ${clicks ? encryptJson(clicks) : sql`click_ids_encrypted`},
@@ -151,10 +155,10 @@ export async function resolveVisit(input: {
   const created = rowsOf<{ id: string }>(
     await db.execute(sql`
       INSERT INTO analytics_sessions (session_key_hash, visitor_id, started_at, last_seen_at, landing_path, exit_path, referrer_host, device_category,
-        first_touch_source, first_touch_medium, first_touch_campaign, session_source, session_medium, session_campaign, session_content, session_term,
+        browser, os, country, region, first_touch_source, first_touch_medium, first_touch_campaign, session_source, session_medium, session_campaign, session_content, session_term,
         channel, platform, click_id_types, click_ids_encrypted, vendor_ids_encrypted, is_returning, consent_advertising)
-      VALUES (${hashKey('sid', sessionCookie)}, ${visitorId}, ${now}, ${now}, ${input.touch?.landingPath ?? input.path}, ${input.path}, ${input.touch?.referrerHost ?? null},
-        ${deviceCategory(input.userAgent)}, ${first?.s ?? t.source}, ${first?.m ?? t.medium}, ${first?.c ?? t.campaign},
+      VALUES (${hashKey('sid', sessionCookie)}, ${visitorId}, ${now}, ${now}, ${input.touch?.landingPath ?? input.path}, ${input.exitPath ?? input.path}, ${input.touch?.referrerHost ?? null},
+        ${deviceCategory(input.userAgent)}, ${browserFamily(input.userAgent)}, ${osFamily(input.userAgent)}, ${input.geo?.country ?? null}, ${input.geo?.region ?? null}, ${first?.s ?? t.source}, ${first?.m ?? t.medium}, ${first?.c ?? t.campaign},
         ${t.source}, ${t.medium}, ${t.campaign}, ${t.content}, ${t.term}, ${t.channel}, ${t.platform},
         ${clickTypes.join(',') || null}, ${clickEnc}, ${Object.keys(allowedVendor).length ? encryptJson(allowedVendor) : null}, ${returning}, ${ad})
       RETURNING id`)

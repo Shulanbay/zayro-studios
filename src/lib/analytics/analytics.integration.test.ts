@@ -562,6 +562,60 @@ describe('dashboard and export', () => {
     expect(text).not.toMatch(/rdt-abc|tt-retry|fb-click|tiktok-click|reddit-click|ada@|jane@|tour@|Lovelace|Private project|cs_test|pi_cs|ZAY-|v1\.[A-Za-z0-9_-]{10}/);
   });
 
+  it('page, engagement, audience and activity reports: coarse geo/tech only, bounce and exit math, filtered funnels, no PII', async () => {
+    const IG_UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Instagram 300.0.0.0';
+    const geo = { 'user-agent': IG_UA, 'x-vercel-ip-country': 'US', 'x-vercel-ip-country-region': 'NY', 'x-vercel-ip-latitude': '40.71', 'x-vercel-ip-city': 'New%20York' };
+    const at = (secondsAgo: number) => ({ occurredAt: Date.now() - secondsAgo * 1000 });
+    // Visit 1: two pages (engaged), entered on /rpt-a, left from /rpt-b, 40 s on /rpt-a.
+    const a = new Browser(true);
+    a.absorb(
+      await collectRoute.POST(
+        a.request('/api/analytics/collect', { events: [{ ...ev('page_view', '/rpt-a', { title: 'Report A' }), ...at(60) }, { ...ev('page_view', '/rpt-b'), ...at(20) }, { ...ev('click_cta', '/rpt-b', { button_name: 'book_now' }), ...at(10) }] }, geo)
+      )
+    );
+    // Visit 2: one page, nothing else (a bounce), desktop Safari, no geo headers.
+    const b = new Browser(true);
+    await b.collect([{ ...ev('page_view', '/rpt-a'), ...at(5) }]);
+
+    const range = { from: '2020-01-01', to: '2035-12-31' };
+    const sessions = await pg.query<any>("SELECT country, region, browser, os, device_category FROM analytics_sessions WHERE landing_path = '/rpt-a' ORDER BY started_at");
+    expect(sessions.rows).toEqual([
+      { country: 'US', region: 'NY', browser: 'Instagram app', os: 'iOS', device_category: 'mobile' },
+      { country: null, region: null, browser: 'Safari', os: 'macOS', device_category: 'desktop' },
+    ]);
+    const cols = (await pg.query<{ column_name: string }>("SELECT column_name FROM information_schema.columns WHERE table_name = 'analytics_sessions'")).rows.map((r) => r.column_name);
+    expect(cols.filter((c) => /(^|_)(ip|ip_address|city|latitude|longitude|user_agent)($|_)/.test(c))).toEqual([]);
+
+    const { pageReport, audience, activity, engagementSummary, funnelScope } = await import('./server/reports');
+    const pages = await pageReport(range, {}, { q: 'rpt-' });
+    const pa = pages.rows.find((r) => r.path === '/rpt-a')!;
+    const pb = pages.rows.find((r) => r.path === '/rpt-b')!;
+    expect(pa).toMatchObject({ title: 'Report A', views: 2, visitors: 2, entrances: 2, exits: 1, bounceRate: 0.5, exitRate: 0.5 });
+    expect(pa.avgSeconds).toBeGreaterThanOrEqual(19); // (40 s + ~0 s) / 2
+    expect(pb).toMatchObject({ views: 1, entrances: 0, exits: 1, exitRate: 1, ctaClicks: 1, bounceRate: null });
+    expect((await pageReport(range, {}, { q: 'Report A' })).rows.map((r) => r.path)).toEqual(['/rpt-a']);
+    expect((await pageReport(range, { device: 'mobile' }, { q: 'rpt-' })).rows.find((r) => r.path === '/rpt-a')!.views).toBe(1);
+
+    const aud = await audience(range, { landing: '/rpt-a' });
+    expect(aud.country).toEqual(expect.arrayContaining([expect.objectContaining({ key: 'US', sessions: 1 }), expect.objectContaining({ key: null, sessions: 1 })]));
+    expect(aud.region.find((r) => r.key === 'US-NY')?.sessions).toBe(1);
+    expect(aud.browser.find((r) => r.key === 'Instagram app')?.sessions).toBe(1);
+
+    const eng = await engagementSummary(range, { landing: '/rpt-a' });
+    expect(eng).toMatchObject({ sessions: 2, engagedSessions: 1, bounceRate: 0.5 });
+
+    const feed = await activity(range, { landing: '/rpt-a' });
+    expect(feed.total).toBe(2);
+    expect(feed.rows[1]).toMatchObject({ pages: ['/rpt-a', '/rpt-b'], country: 'US', browser: 'Instagram app', engaged: true });
+    expect(feed.rows[0].ref).toMatch(/^[0-9a-f]{8}$/);
+    const text = JSON.stringify({ pages, aud, feed });
+    expect(text).not.toMatch(/10\.9\.|Mozilla|40\.71|New York|@|cs_test|ZAY-/);
+
+    const [booking] = await metrics.funnels(range, funnelScope({ landing: '/rpt-a' }));
+    expect(booking.find((s) => s.key === 'landing')!.value).toBe(2);
+    expect(booking.find((s) => s.key === 'purchase')!.value).toBe(0);
+  });
+
   it('aggregate export: analytics.export only, no PII, formula-safe, audited', async () => {
     const analyst = await db.query.roles.findFirst({ where: eq(schema.roles.name, 'Marketing Analyst') });
     expect(analyst).toMatchObject({ is_system: true, permissions: ['analytics.read', 'analytics.export'] });

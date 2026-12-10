@@ -114,6 +114,37 @@ sanitised last error and missing variable names; `integrations.retry` can
 re-queue failed deliveries. Browser/server dedup coverage per platform and
 the share of paid bookings without a Pinterest click ID.
 
+### Tabs (`?tab=`), reports in `src/lib/analytics/server/reports.ts`
+
+Each tab loads only its own queries. Filters (platform, source, campaign,
+service, landing page, device) and the period apply to every tab.
+
+| Tab | Content |
+| --- | --- |
+| Overview | KPI grid with previous-period deltas, engagement KPIs, totals, daily charts, services |
+| Sources & campaigns | Platform × campaign comparison (spend only from manual Ad spend, otherwise "Ad cost integration not configured"), by source, by campaign |
+| Pages | Per normalized path: views, unique visitors, entrances, exits, avg time, bounce, exit rate, CTA clicks, booking starts, checkouts, purchases, leads, conversion, revenue; search, sort, pagination, detail (`&path=`), CSV (`/api/admin/analytics/export?kind=pages`) |
+| Engagement | Engaged sessions, bounce, avg session duration, pages/session; interaction events; most-clicked buttons; new vs returning, weekday, hour |
+| Funnels | Booking / tour / contact: count, % of first, step conversion, drop-off; filtered by session (server steps by the booking's attributed session) |
+| Geography & devices | Country, region (ISO codes from Vercel edge headers), device, browser family (incl. Instagram / Facebook / TikTok in-app), OS |
+| Activity | Anonymous session feed: one-way 8-char label, pages, source, device, coarse location, milestones. Never joined to customers |
+| Diagnostics | Consent choices, test events, per-destination delivery status (also on `/admin/tracking`) |
+
+Formulas (also in the UI tooltips):
+
+- Bounce rate = not-engaged sessions ÷ sessions (GA4 definition; engaged = 10 s, 2+ page views or a conversion).
+- Avg session duration = last activity − start, capped at 4 h; a one-page visit with no further event is 0 s.
+- Page avg time = until the next page view of the session, or the session's last activity for its last page, capped at 30 min (estimate).
+- Exit rate = sessions whose last page view was the page ÷ consented views of the page.
+- Page conversions and revenue are credited to the landing page of the converting session.
+
+Session columns added in migration 0027 (additive): `country` (ISO 3166-1),
+`region` (ISO 3166-2 subdivision code), `browser`, `os` (families only).
+Filled for new sessions only; older rows show "Unknown". No IP, city,
+coordinates or User-Agent are stored. `utm_links.archived_at` enables
+archive / restore in the UTM library (search by name, campaign, URL, author).
+UTM links containing an email or phone number are refused (client and API).
+
 ## Marketing Analyst (CRM role)
 
 Permissions `analytics.read` (+ `analytics.export`), nothing else. Server-side

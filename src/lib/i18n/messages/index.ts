@@ -24,8 +24,9 @@ import { pages } from './pages';
 import { tracking } from './tracking';
 import { spend } from './spend';
 import { utm } from './utm';
+import { reports } from './reports';
 
-const NAMESPACES = { common, login, analytics, values, dashboard, sessions, customers, purchases, packages, services, availability, team, system, integrations, calendar, marketing, pages, tracking, spend, utm };
+const NAMESPACES = { common, login, analytics, values, dashboard, sessions, customers, purchases, packages, services, availability, team, system, integrations, calendar, marketing, pages, tracking, spend, utm, reports };
 
 type Namespaces = typeof NAMESPACES;
 export type AdminMessages = { [N in keyof Namespaces]: Namespaces[N]['en'] };

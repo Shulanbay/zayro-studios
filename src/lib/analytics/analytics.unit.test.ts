@@ -34,6 +34,9 @@ import {
   sanitizePath,
   stripClickIds,
   type TouchRecord,
+  browserFamily,
+  edgeGeo,
+  osFamily,
 } from './attribution';
 import { cleanDispatchDestinations, cleanTouch, collectBodySchema, validateEvent } from './validation';
 import { BROWSER_EVENTS, DESTINATION_CONSENT, DESTINATIONS, PLATFORM_EVENTS, SERVER_EVENTS } from './catalog';
@@ -602,5 +605,35 @@ describe('vendor master switch', () => {
       }
       delete process.env.NEXT_PUBLIC_META_PIXEL_ID;
     }
+  });
+});
+
+describe('session technology and geography (coarse values only)', () => {
+  it('detects in-app browsers before the engine they wrap, and OS families', () => {
+    const cases: [string, string, string][] = [
+      ['Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Instagram 300.0.0.0', 'Instagram app', 'iOS'],
+      ['Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 [FBAN/FBIOS;FBAV/450.0]', 'Facebook app', 'iOS'],
+      ['Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36 musical_ly_2024', 'TikTok app', 'Android'],
+      ['Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36 Edg/124.0', 'Edge', 'Windows'],
+      ['Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15', 'Safari', 'macOS'],
+      ['Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/124.0 Mobile/15E148 Safari/604.1', 'Chrome', 'iOS'],
+      ['Mozilla/5.0 (X11; Linux x86_64; rv:125.0) Gecko/20100101 Firefox/125.0', 'Firefox', 'Linux'],
+    ];
+    for (const [ua, browser, os] of cases) {
+      expect(browserFamily(ua)).toBe(browser);
+      expect(osFamily(ua)).toBe(os);
+    }
+    expect(browserFamily(null)).toBe('Other');
+    expect(osFamily(undefined)).toBe('Other');
+  });
+
+  it('keeps only a valid country and subdivision code from the edge, never city or coordinates', () => {
+    const h = (o: Record<string, string>) => new Headers(o);
+    expect(edgeGeo(h({ 'x-vercel-ip-country': 'us', 'x-vercel-ip-country-region': 'NY', 'x-vercel-ip-city': 'New%20York', 'x-vercel-ip-latitude': '40.7' }))).toEqual({ country: 'US', region: 'NY' });
+    expect(edgeGeo(h({}))).toEqual({ country: null, region: null });
+    expect(edgeGeo(h({ 'x-vercel-ip-country': 'XX', 'x-vercel-ip-country-region': 'NY' }))).toEqual({ country: null, region: null });
+    expect(edgeGeo(h({ 'x-vercel-ip-country': 'USA' }))).toEqual({ country: null, region: null });
+    expect(edgeGeo(h({ 'x-vercel-ip-country': 'KZ', 'x-vercel-ip-country-region': '<script>' }))).toEqual({ country: 'KZ', region: null });
+    expect(edgeGeo(h({ 'x-vercel-ip-country': 'KZ', 'x-vercel-ip-country-region': '%E0%A4%A' }))).toEqual({ country: 'KZ', region: null });
   });
 });

@@ -184,21 +184,38 @@ describe('localised output', () => {
     const html = renderToStaticMarkup(createElement(I18nProvider as (p: { locale: typeof locale; children?: ReactNode }) => ReactElement, { locale }, page));
     for (const text of expected) expect(html).toContain(text);
     // No untranslated key such as "analytics.kpi.visitors" anywhere in the markup.
-    expect(html.match(/\b(?:common|analytics|values|sessions|customers|purchases|packages|services|availability|team|system|integrations|calendar|dashboard|login)\.[a-z][A-Za-z0-9_]*\.[A-Za-z0-9_.]+/g) ?? []).toEqual([]);
-    // Every period preset link keeps the selected platform, campaign and attribution model.
+    expect(html.match(/\b(?:common|analytics|values|sessions|customers|purchases|packages|services|availability|team|system|integrations|calendar|dashboard|login|reports)\.[a-z][A-Za-z0-9_]*\.[A-Za-z0-9_.]+/g) ?? []).toEqual([]);
+    // Every period preset link (6) and section tab link (8) keeps the selected platform, campaign and attribution model.
     const links = [...html.matchAll(/href="\?range=([a-z0-9]+)&amp;([^"]+)"/g)].map((m) => m[2]);
     const presetLinks = links.filter((rest) => rest.includes('platform='));
-    expect(presetLinks.length).toBe(6);
+    expect(presetLinks.length).toBe(6 + 8);
     for (const rest of presetLinks) {
       expect(rest).toContain('model=first');
       expect(rest).toContain('platform=reddit');
       expect(rest).toContain('campaign=nyc_test');
     }
     // …and the one "Clear filters" link keeps the period and model but drops the filters.
-    expect(links.filter((rest) => !rest.includes('platform='))).toEqual(['model=first']);
+    expect(links.filter((rest) => !rest.includes('platform='))).toEqual(['model=first&amp;tab=overview']);
     // The filter form keeps the chosen values selected.
     expect(html).toMatch(/<option value="reddit" selected="">/);
     // Money is always USD.
     expect(html).toContain('$');
+  });
+
+  it.each(['overview', 'sources', 'pages', 'engagement', 'funnels', 'audience', 'activity', 'diagnostics'])('the Analytics "%s" tab renders in ru with no raw keys and no personal data', async (tab) => {
+    await pg.query(`UPDATE admin_profiles SET locale = 'ru' WHERE normalized_email = 'analyst.ru@zayro.test'`);
+    h.sessionToken = createSessionToken('analyst.ru@zayro.test');
+    const page = await AnalyticsPage({ searchParams: { range: '30d', tab, device: 'mobile', landing: '/pricing' } });
+    const html = renderToStaticMarkup(createElement(I18nProvider as (p: { locale: 'ru'; children?: ReactNode }) => ReactElement, { locale: 'ru' }, page));
+    expect(html.match(/\b(?:common|analytics|reports)\.[a-z][A-Za-z0-9_]*\.[A-Za-z0-9_.]+/g) ?? []).toEqual([]);
+    expect(html).toContain('aria-current="page"');
+    expect(html).not.toMatch(/@zayro\.test|cs_test|pi_test/);
+  });
+  it('the Pages tab detail view renders for one path', async () => {
+    h.sessionToken = createSessionToken('analyst.ru@zayro.test');
+    const page = await AnalyticsPage({ searchParams: { range: '30d', tab: 'pages', path: '/pricing' } });
+    const html = renderToStaticMarkup(createElement(I18nProvider as (p: { locale: 'ru'; children?: ReactNode }) => ReactElement, { locale: 'ru' }, page));
+    expect(html).toContain('/pricing');
+    expect(html).toContain('← Все страницы');
   });
 });

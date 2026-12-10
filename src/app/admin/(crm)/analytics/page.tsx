@@ -5,7 +5,6 @@ import { addDays, isDateString, todayInTz } from '@/lib/crm/time';
 import { Card, Forbidden, Notice, PageHeader, StatCard } from '@/components/crm/ui';
 import { getAdminI18n } from '@/lib/i18n/server';
 import type { AdminI18n } from '@/lib/i18n';
-import { AnalyticsRetryButton } from '@/components/crm/analytics';
 import { allDestinationStatuses, analyticsOperationalStatus } from '@/lib/analytics/server/config';
 import {
   ATTRIBUTION_MODELS,
@@ -19,13 +18,19 @@ import {
   timeSeries,
   type AttributionModel,
 } from '@/lib/analytics/server/metrics';
+import type { EngagementSummary } from '@/lib/analytics/server/reports';
 import { change, consentAndTestSummary, filterOptions, hasFilters, kpis, parseFilters, platformComparison, previousRange, type KpiSet } from '@/lib/analytics/server/kpis';
 import { PLATFORM_LABELS } from '@/lib/analytics/attribution';
+import { activity, ACTIVITY_PAGE_SIZE, audience, engagementEvents, engagementSummary, funnelScope, PAGE_SIZE, PAGE_SORTS, pageDetail, pageReport, type PageSort } from '@/lib/analytics/server/reports';
+import { ActivityTable, AudienceTables, Bars, DeliveryStatus, duration, EngagementTables, FunnelTable, Info, PageDetail, PagesTable, TabNav } from '@/components/crm/analyticsReports';
 
 export const dynamic = 'force-dynamic';
 
 const PRESET_KEYS = ['today', 'yesterday', '7d', '30d', 'month', 'prev'] as const;
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const TABS = ['overview', 'sources', 'pages', 'engagement', 'funnels', 'audience', 'activity', 'diagnostics'] as const;
+type Tab = (typeof TABS)[number];
+const DEVICES = ['desktop', 'mobile', 'tablet', 'other'] as const;
 
 function presets(today: string) {
   const monthStart = `${today.slice(0, 8)}01`;
@@ -64,25 +69,6 @@ function rangeFrom(sp: { range?: string; from?: string; to?: string }) {
     return { from, to, key: 'custom' };
   }
   return { from: addDays(today, -29), to: today, key: '30d' };
-}
-
-function Bars({ data, value, label, format }: { data: { key: string; label: string }[]; value: (i: number) => number; label: string; format: (v: number) => string }) {
-  const max = Math.max(1, ...data.map((_, i) => value(i)));
-  return (
-    <div role="img" aria-label={label} className="flex items-end gap-[2px] h-32 w-full overflow-hidden">
-      {data.map((d, i) => (
-        <div key={d.key} className="flex-1 min-w-[2px] bg-zayro-primary/80 rounded-t-sm" style={{ height: `${(value(i) / max) * 100}%` }} title={`${d.label}: ${format(value(i))}`} />
-      ))}
-    </div>
-  );
-}
-
-function Info({ text }: { text: string }) {
-  return (
-    <span className="ml-1 text-zayro-gray cursor-help" title={text} aria-label={text}>
-      ⓘ
-    </span>
-  );
 }
 
 function Delta({ i18n, now, before, invert = false, money = false, hours = false }: { i18n: AdminI18n; now: number | null; before: number | null; invert?: boolean; money?: boolean; hours?: boolean }) {
@@ -141,7 +127,24 @@ function Kpi({
 export default async function AnalyticsPage({
   searchParams,
 }: {
-  searchParams: { range?: string; from?: string; to?: string; model?: string; platform?: string; source?: string; campaign?: string; service?: string };
+  searchParams: {
+    range?: string;
+    from?: string;
+    to?: string;
+    model?: string;
+    platform?: string;
+    source?: string;
+    campaign?: string;
+    service?: string;
+    landing?: string;
+    device?: string;
+    tab?: string;
+    q?: string;
+    sort?: string;
+    dir?: string;
+    page?: string;
+    path?: string;
+  };
 }) {
   const admin = await getAdminContext();
   if (!admin) redirect('/admin/login');
@@ -162,24 +165,59 @@ export default async function AnalyticsPage({
   }).catch(() => undefined);
   const filters = parseFilters(searchParams);
   const prev = previousRange(range);
-  const [k, kPrev, comparison, options, diag] = await Promise.all([kpis(range, model, filters), kpis(prev, model, filters), platformComparison(range, model, filters), filterOptions(range), consentAndTestSummary(range)]);
-  const [o, series, [bookingFunnel, tourFunnel, contactFunnel], platforms, campaigns, segments, health] = await Promise.all([
-    overview(range),
-    timeSeries(range),
-    funnels(range),
-    platformBreakdown(range, model),
-    campaignBreakdown(range, model),
-    segmentBreakdowns(range),
-    deliveryHealth(range),
+  const tab: Tab = (TABS as readonly string[]).includes(searchParams.tab ?? '') ? (searchParams.tab as Tab) : 'overview';
+  const q = (searchParams.q ?? '').trim().slice(0, 100);
+  const sort: PageSort = (PAGE_SORTS as readonly string[]).includes(searchParams.sort ?? '') ? (searchParams.sort as PageSort) : 'views';
+  const dir = searchParams.dir === 'asc' ? 'asc' : 'desc';
+  const pageNo = Math.min(10_000, Math.max(1, Math.floor(Number(searchParams.page)) || 1));
+  const detailPath = tab === 'pages' ? parseFilters({ landing: searchParams.path }).landing : undefined;
+  // Each tab loads only its own data.
+  const none = Promise.resolve(null);
+  const [options, k, kPrev, eng, engPrev, o, series, comparison, platforms, campaigns, segments, pages, detail, interactions, funnelSteps, aud, feed, diag, health] = await Promise.all([
+    filterOptions(range),
+    tab === 'overview' ? kpis(range, model, filters) : none,
+    tab === 'overview' ? kpis(prev, model, filters) : none,
+    tab === 'overview' || tab === 'engagement' ? engagementSummary(range, filters) : none,
+    tab === 'overview' || tab === 'engagement' ? engagementSummary(prev, filters) : none,
+    tab === 'overview' ? overview(range) : none,
+    tab === 'overview' ? timeSeries(range) : none,
+    tab === 'sources' ? platformComparison(range, model, filters) : none,
+    tab === 'sources' ? platformBreakdown(range, model) : none,
+    tab === 'sources' ? campaignBreakdown(range, model) : none,
+    tab === 'engagement' ? segmentBreakdowns(range) : none,
+    tab === 'pages' ? pageReport(range, filters, detailPath ? { path: detailPath } : { q, sort, dir, page: pageNo }) : none,
+    tab === 'pages' && detailPath ? pageDetail(range, detailPath, filters) : none,
+    tab === 'engagement' ? engagementEvents(range, filters) : none,
+    tab === 'funnels' ? funnels(range, funnelScope(filters)) : none,
+    tab === 'audience' ? audience(range, filters) : none,
+    tab === 'activity' ? activity(range, filters, pageNo) : none,
+    tab === 'diagnostics' ? consentAndTestSummary(range) : none,
+    tab === 'diagnostics' ? deliveryHealth(range) : none,
   ]);
   const statuses = allDestinationStatuses();
   const ownerView = admin.can('integrations.read');
-  const seriesLabels = series.map((s) => ({ key: s.date, label: f.dateShort(s.date) }));
+  const seriesLabels = (series ?? []).map((s) => ({ key: s.date, label: f.dateShort(s.date) }));
   const keepFilters = {
     ...(filters.platform ? { platform: filters.platform } : {}),
     ...(filters.source ? { source: filters.source } : {}),
     ...(filters.campaign ? { campaign: filters.campaign } : {}),
     ...(filters.serviceId ? { service: String(filters.serviceId) } : {}),
+    ...(filters.landing ? { landing: filters.landing } : {}),
+    ...(filters.device ? { device: filters.device } : {}),
+  };
+  const current: Record<string, string | undefined> = {
+    ...(range.key === 'custom' ? { from: range.from, to: range.to } : { range: range.key }),
+    model,
+    ...keepFilters,
+    tab,
+    ...(q ? { q } : {}),
+    ...(searchParams.sort ? { sort, dir } : {}),
+    ...(pageNo > 1 ? { page: String(pageNo) } : {}),
+    ...(detailPath ? { path: detailPath } : {}),
+  };
+  const href = (over: Record<string, string | undefined>) => {
+    const merged = { ...current, ...over };
+    return `?${new URLSearchParams(Object.entries(merged).filter((e): e is [string, string] => !!e[1])).toString()}`;
   };
   const modelLabel = (key: AttributionModel) => t.dynamic(`analytics.models.${key}`, ATTRIBUTION_MODELS[key].label);
   const destinationName = (key: string, fallback: string) => t.dynamic(`analytics.destinations.names.${key}`, fallback);
@@ -203,7 +241,7 @@ export default async function AnalyticsPage({
           {presets(todayInTz()).map((p) => (
             <a
               key={p.key}
-              href={`?${new URLSearchParams({ range: p.key, model, ...keepFilters }).toString()}`}
+              href={href({ range: p.key, from: undefined, to: undefined, page: undefined })}
               className={`crm-btn ${range.key === p.key ? 'crm-btn-primary' : ''}`}
               aria-current={range.key === p.key ? 'true' : undefined}
             >
@@ -287,25 +325,57 @@ export default async function AnalyticsPage({
             ))}
           </select>
         </div>
+        <div className="min-w-0 max-w-full">
+          <label className="field-label" htmlFor="landing">
+            {t('reports.form.landing')}
+          </label>
+          <input id="landing" name="landing" defaultValue={filters.landing ?? ''} placeholder={t('reports.form.landingPlaceholder')} maxLength={200} />
+        </div>
+        <div className="min-w-0 max-w-full">
+          <label className="field-label" htmlFor="device">
+            {t('reports.form.device')}
+          </label>
+          <select id="device" name="device" defaultValue={filters.device ?? ''}>
+            <option value="">{t('analytics.form.all')}</option>
+            {DEVICES.map((d) => (
+              <option key={d} value={d}>
+                {t(`analytics.segments.devices.${d}`)}
+              </option>
+            ))}
+          </select>
+        </div>
+        <input type="hidden" name="tab" value={tab} />
         <button type="submit" className="crm-btn crm-btn-primary">
           {t('common.actions.apply')}
         </button>
         {hasFilters(filters) && (
-          <a className="crm-btn" href={`?${new URLSearchParams({ range: range.key === 'custom' ? '30d' : range.key, model }).toString()}`}>
+          <a className="crm-btn" href={`?${new URLSearchParams({ range: range.key === 'custom' ? '30d' : range.key, model, tab }).toString()}`}>
             {t('common.actions.clearFilters')}
           </a>
         )}
       </form>
 
-      <Notice tone="blue" title={t('analytics.howTo.title')}>
-        {t('analytics.howTo.body')}
-      </Notice>
+      <TabNav i18n={i18n} tabs={TABS} current={tab} href={href} />
 
-      <h2 className="text-base font-semibold mt-4 mb-2">
-        {t(hasFilters(filters) ? 'analytics.kpiHeadingFiltered' : 'analytics.kpiHeading', { range: f.dateRange(prev.from, prev.to) })}
-      </h2>
-      <KpiGrid i18n={i18n} k={k} p={kPrev} />
+      {tab === 'overview' && (
+        <Notice tone="blue" title={t('analytics.howTo.title')}>
+          {t('analytics.howTo.body')}
+        </Notice>
+      )}
+      {tab !== 'sources' && tab !== 'diagnostics' && <p className="text-xs text-zayro-gray mb-3">{t('reports.consentNote')}</p>}
 
+      {tab === 'overview' && k && kPrev && eng && engPrev && (
+        <>
+          <h2 className="text-base font-semibold mt-4 mb-2">
+            {t(hasFilters(filters) ? 'analytics.kpiHeadingFiltered' : 'analytics.kpiHeading', { range: f.dateRange(prev.from, prev.to) })}
+          </h2>
+          <KpiGrid i18n={i18n} k={k} p={kPrev} />
+          <EngagementKpis i18n={i18n} e={eng} p={engPrev} />
+        </>
+      )}
+
+      {tab === 'sources' && comparison && platforms && campaigns && (
+      <>
       <Card
         title={
           <>
@@ -382,93 +452,6 @@ export default async function AnalyticsPage({
           </table>
         </div>
       </Card>
-
-      <h2 className="text-base font-semibold mt-6 mb-2">{t('analytics.overview.heading')}</h2>
-      <section aria-label={t('analytics.overview.label')} className="grid grid-cols-2 md:grid-cols-4 gap-3 my-4">
-        <StatCard label={t('analytics.overview.visitors')} value={num(o.visitors)} hint={t('analytics.overview.visitorsHint')} />
-        <StatCard label={t('analytics.overview.sessions')} value={num(o.sessions)} hint={t('analytics.overview.sessionsHint')} />
-        <StatCard label={t('analytics.overview.pageViews')} value={num(o.pageViews)} hint={t('analytics.overview.pageViewsHint', { count: o.cookielessPageViews })} />
-        <StatCard label={t('analytics.overview.engaged')} value={num(o.engagedSessions)} hint={t('analytics.overview.engagedHint')} />
-        <StatCard label={t('analytics.overview.bookingStarts')} value={num(o.bookingStartSessions)} hint={t('analytics.overview.bookingStartsHint', { count: o.cookielessBookingStarts })} />
-        <StatCard label={t('analytics.overview.checkouts')} value={num(o.checkouts)} hint={t('analytics.overview.checkoutsHint')} />
-        <StatCard label={t('analytics.overview.paid')} value={num(o.paidBookings)} hint={t('analytics.overview.paidHint')} tone="good" />
-        <StatCard label={t('analytics.overview.tours')} value={num(o.tours)} hint={t('analytics.overview.toursHint')} />
-        <StatCard label={t('analytics.overview.leads')} value={num(o.leads)} hint={t('analytics.overview.leadsHint')} />
-        <StatCard label={t('analytics.overview.visitorToPaid')} value={pct(o.rates.visitorToPaid)} hint={t('analytics.overview.visitorToPaidHint')} />
-        <StatCard label={t('analytics.overview.startToCheckout')} value={pct(o.rates.startToCheckout)} hint={t('analytics.overview.startToCheckoutHint')} />
-        <StatCard label={t('analytics.overview.checkoutToPurchase')} value={pct(o.rates.checkoutToPurchase)} hint={t('analytics.overview.checkoutToPurchaseHint')} />
-        <StatCard label={t('analytics.overview.gross')} value={f.money(o.gross)} hint={t('analytics.overview.grossHint')} />
-        <StatCard label={t('analytics.overview.refunds')} value={f.money(o.refunds)} hint={t('analytics.overview.refundsHint')} tone={o.refunds ? 'warn' : 'default'} />
-        <StatCard label={t('analytics.overview.net')} value={f.money(o.net)} hint={t('analytics.overview.netHint')} />
-        <StatCard label={t('analytics.overview.aov')} value={o.averageOrderValue === null ? '—' : f.money(o.averageOrderValue)} hint={t('analytics.overview.aovHint')} />
-      </section>
-
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 mb-4">
-        <Card
-          title={
-            <>
-              {t('analytics.charts.visitors')}
-              <Info text={t('analytics.charts.visitorsInfo')} />
-            </>
-          }
-        >
-          <Bars data={seriesLabels} value={(i) => series[i].visitors} label={t('analytics.charts.visitorsAria')} format={num} />
-        </Card>
-        <Card
-          title={
-            <>
-              {t('analytics.charts.paid')}
-              <Info text={t('analytics.charts.paidInfo')} />
-            </>
-          }
-        >
-          <Bars data={seriesLabels} value={(i) => series[i].paid} label={t('analytics.charts.paidAria')} format={num} />
-        </Card>
-        <Card
-          title={
-            <>
-              {t('analytics.charts.revenue')}
-              <Info text={t('analytics.charts.revenueInfo')} />
-            </>
-          }
-        >
-          <Bars data={seriesLabels} value={(i) => series[i].gross} label={t('analytics.charts.revenueAria')} format={(v) => f.money(v)} />
-        </Card>
-      </div>
-
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 mb-4">
-        {[
-          { key: 'booking', title: t('analytics.funnels.booking'), steps: bookingFunnel },
-          { key: 'tour', title: t('analytics.funnels.tour'), steps: tourFunnel },
-          { key: 'contact', title: t('analytics.funnels.contact'), steps: contactFunnel },
-        ].map((fn) => {
-          const max = Math.max(1, ...fn.steps.map((s) => s.value));
-          return (
-            <Card key={fn.key} title={fn.title}>
-              <ol className="space-y-2">
-                {fn.steps.map((s) => (
-                  <li key={s.key}>
-                    <div className="flex justify-between text-sm gap-2">
-                      <span className="min-w-0">
-                        {t.dynamic(`analytics.funnels.steps.${s.key}.label`, s.label)}
-                        <Info text={t.dynamic(`analytics.funnels.steps.${s.key}.definition`, s.definition)} />
-                      </span>
-                      <span className="tabular-nums font-semibold shrink-0">
-                        {num(s.value)} <span className="text-xs text-zayro-gray font-normal">{t.dynamic(`analytics.funnels.population.${s.population}`, s.population)}</span>
-                      </span>
-                    </div>
-                    <div className="h-2 bg-slate-100 rounded" aria-hidden="true">
-                      <div className="h-2 bg-zayro-primary rounded" style={{ width: `${(s.value / max) * 100}%` }} />
-                    </div>
-                  </li>
-                ))}
-              </ol>
-              <p className="text-xs text-zayro-gray mt-3">{t('analytics.funnels.footnote')}</p>
-            </Card>
-          );
-        })}
-      </div>
-
       <Card
         title={
           <>
@@ -571,10 +554,65 @@ export default async function AnalyticsPage({
         </div>
       </Card>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-4">
-        <Card title={t('analytics.segments.landing')}>
-          <SimpleTable i18n={i18n} rows={segments.landing} cols={[t('analytics.segments.landingCol'), t('analytics.segments.sessions'), t('analytics.segments.converted')]} />
+      </>
+      )}
+
+      {tab === 'overview' && o && series && (
+      <>
+      <h2 className="text-base font-semibold mt-6 mb-2">{t('analytics.overview.heading')}</h2>
+      <section aria-label={t('analytics.overview.label')} className="grid grid-cols-2 md:grid-cols-4 gap-3 my-4">
+        <StatCard label={t('analytics.overview.visitors')} value={num(o.visitors)} hint={t('analytics.overview.visitorsHint')} />
+        <StatCard label={t('analytics.overview.sessions')} value={num(o.sessions)} hint={t('analytics.overview.sessionsHint')} />
+        <StatCard label={t('analytics.overview.pageViews')} value={num(o.pageViews)} hint={t('analytics.overview.pageViewsHint', { count: o.cookielessPageViews })} />
+        <StatCard label={t('analytics.overview.engaged')} value={num(o.engagedSessions)} hint={t('analytics.overview.engagedHint')} />
+        <StatCard label={t('analytics.overview.bookingStarts')} value={num(o.bookingStartSessions)} hint={t('analytics.overview.bookingStartsHint', { count: o.cookielessBookingStarts })} />
+        <StatCard label={t('analytics.overview.checkouts')} value={num(o.checkouts)} hint={t('analytics.overview.checkoutsHint')} />
+        <StatCard label={t('analytics.overview.paid')} value={num(o.paidBookings)} hint={t('analytics.overview.paidHint')} tone="good" />
+        <StatCard label={t('analytics.overview.tours')} value={num(o.tours)} hint={t('analytics.overview.toursHint')} />
+        <StatCard label={t('analytics.overview.leads')} value={num(o.leads)} hint={t('analytics.overview.leadsHint')} />
+        <StatCard label={t('analytics.overview.visitorToPaid')} value={pct(o.rates.visitorToPaid)} hint={t('analytics.overview.visitorToPaidHint')} />
+        <StatCard label={t('analytics.overview.startToCheckout')} value={pct(o.rates.startToCheckout)} hint={t('analytics.overview.startToCheckoutHint')} />
+        <StatCard label={t('analytics.overview.checkoutToPurchase')} value={pct(o.rates.checkoutToPurchase)} hint={t('analytics.overview.checkoutToPurchaseHint')} />
+        <StatCard label={t('analytics.overview.gross')} value={f.money(o.gross)} hint={t('analytics.overview.grossHint')} />
+        <StatCard label={t('analytics.overview.refunds')} value={f.money(o.refunds)} hint={t('analytics.overview.refundsHint')} tone={o.refunds ? 'warn' : 'default'} />
+        <StatCard label={t('analytics.overview.net')} value={f.money(o.net)} hint={t('analytics.overview.netHint')} />
+        <StatCard label={t('analytics.overview.aov')} value={o.averageOrderValue === null ? '—' : f.money(o.averageOrderValue)} hint={t('analytics.overview.aovHint')} />
+      </section>
+
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 mb-4">
+        <Card
+          title={
+            <>
+              {t('analytics.charts.visitors')}
+              <Info text={t('analytics.charts.visitorsInfo')} />
+            </>
+          }
+        >
+          <Bars data={seriesLabels} value={(i) => series[i].visitors} label={t('analytics.charts.visitorsAria')} format={num} />
         </Card>
+        <Card
+          title={
+            <>
+              {t('analytics.charts.paid')}
+              <Info text={t('analytics.charts.paidInfo')} />
+            </>
+          }
+        >
+          <Bars data={seriesLabels} value={(i) => series[i].paid} label={t('analytics.charts.paidAria')} format={num} />
+        </Card>
+        <Card
+          title={
+            <>
+              {t('analytics.charts.revenue')}
+              <Info text={t('analytics.charts.revenueInfo')} />
+            </>
+          }
+        >
+          <Bars data={seriesLabels} value={(i) => series[i].gross} label={t('analytics.charts.revenueAria')} format={(v) => f.money(v)} />
+        </Card>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-4">
         <Card title={t('analytics.segments.services')}>
           <div className="overflow-x-auto">
             <table className="crm-table text-sm [&_th]:whitespace-normal">
@@ -606,13 +644,25 @@ export default async function AnalyticsPage({
             </table>
           </div>
         </Card>
-        <Card title={t('analytics.segments.device')}>
-          <SimpleTable
-            i18n={i18n}
-            rows={segments.device.map((r) => ({ ...r, label: t.dynamic(`analytics.segments.devices.${r.label}`, r.label) }))}
-            cols={[t('analytics.segments.deviceCol'), t('analytics.segments.sessions'), t('analytics.segments.converted')]}
-          />
-        </Card>
+      </div>
+      </>
+      )}
+
+      {tab === 'funnels' && funnelSteps && (
+        <>
+          <p className="text-sm text-zayro-gray mb-3">{t('reports.funnels.info')}</p>
+          <FunnelTable i18n={i18n} title={t('analytics.funnels.booking')} steps={funnelSteps[0]} />
+          <FunnelTable i18n={i18n} title={t('analytics.funnels.tour')} steps={funnelSteps[1]} />
+          <FunnelTable i18n={i18n} title={t('analytics.funnels.contact')} steps={funnelSteps[2]} />
+          <p className="text-xs text-zayro-gray">{t('analytics.funnels.footnote')}</p>
+        </>
+      )}
+
+      {tab === 'engagement' && eng && engPrev && interactions && segments && (
+      <>
+      <EngagementKpis i18n={i18n} e={eng} p={engPrev} />
+      <EngagementTables i18n={i18n} events={interactions.events} buttons={interactions.buttons} />
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-4">
         <Card
           title={
             <>
@@ -674,7 +724,37 @@ export default async function AnalyticsPage({
           </div>
         </Card>
       </div>
+      </>
+      )}
 
+      {tab === 'pages' && pages && (detailPath && detail ? (
+        <PageDetail i18n={i18n} row={pages.rows[0] ?? null} series={detail.series} sources={detail.sources} href={href} />
+      ) : (
+        <PagesTable
+          i18n={i18n}
+          rows={pages.rows}
+          total={pages.total}
+          page={pageNo}
+          size={PAGE_SIZE}
+          sort={sort}
+          dir={dir}
+          q={q}
+          href={href}
+          exportHref={admin.can('analytics.export') ? `/api/admin/analytics/export${href({ kind: 'pages', tab: undefined, page: undefined, range: undefined, from: range.from, to: range.to })}` : null}
+        />
+      ))}
+
+      {tab === 'audience' && aud && (
+        <>
+          <p className="text-sm text-zayro-gray mb-3">{t('reports.audience.note')}</p>
+          <AudienceTables i18n={i18n} data={aud} />
+        </>
+      )}
+
+      {tab === 'activity' && feed && <ActivityTable i18n={i18n} rows={feed.rows} total={feed.total} page={pageNo} size={ACTIVITY_PAGE_SIZE} href={href} />}
+
+      {tab === 'diagnostics' && diag && health && (
+      <>
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 mb-4">
         <Card
           title={
@@ -738,58 +818,11 @@ export default async function AnalyticsPage({
         </Card>
       </div>
 
-      <Card title={t('analytics.destinations.title')} actions={admin.can('integrations.retry') ? <AnalyticsRetryButton /> : null} className="mb-4">
-        {ownerView && !analyticsOperationalStatus().activeInThisEnvironment && <p className="text-sm font-medium text-amber-800 mb-2">{t('analytics.destinations.vendorsOff')}</p>}
-        <p className="text-sm text-zayro-gray mb-3">
-          {t('analytics.destinations.note')}
-          {!ownerView && ` ${t('analytics.destinations.ownersOnly')}`}
-        </p>
-        <div className="overflow-x-auto">
-          <table className="crm-table text-sm min-w-[760px]">
-            <thead>
-              <tr>
-                {(['destination', 'channel', 'status', 'delivered', 'pending', 'failed', 'skipped', 'last'] as const).map((h) => (
-                  <th key={h} scope="col">
-                    {t(`analytics.destinations.cols.${h}`)}
-                  </th>
-                ))}
-                {ownerView && <th scope="col">{t('analytics.destinations.cols.error')}</th>}
-              </tr>
-            </thead>
-            <tbody>
-              {statuses.map((s) => {
-                const rows = health.rows.filter((r) => r.destination === s.destination);
-                const count = (st: string[]) => rows.filter((r) => st.includes(r.status)).reduce((a, r) => a + r.n, 0);
-                const last = rows.map((r) => r.last_ok).filter(Boolean).sort().pop();
-                const err = rows.find((r) => r.last_error)?.last_error;
-                return (
-                  <tr key={s.destination}>
-                    <th scope="row" className="text-left font-medium">
-                      {destinationName(s.destination, s.label)}
-                    </th>
-                    <td>{t(`analytics.destinations.channels.${s.channel}`)}</td>
-                    <td>{s.configured ? (s.testMode ? t('analytics.destinations.configuredTest') : t('analytics.destinations.configured')) : t('analytics.destinations.notConfigured')}</td>
-                    <td>{num(count(['delivered']))}</td>
-                    <td>{num(count(['pending']))}</td>
-                    <td>{num(count(['failed', 'dead']))}</td>
-                    <td>{num(count(['skipped']))}</td>
-                    <td>{last ? f.instant(last) : '—'}</td>
-                    {ownerView && <td className="text-xs break-all">{err ?? (s.missing.length ? t('analytics.destinations.missing', { names: s.missing.join(', ') }) : '—')}</td>}
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-        <p className="text-sm mt-3">
-          {t('analytics.destinations.dedup', {
-            list: health.dedup.map((d) => `${platform(d.platform, d.platform)} ${pct(d.coverage)}`).join(' · '),
-            epik: pct(health.missingEpikShare),
-          })}
-        </p>
-      </Card>
+      <DeliveryStatus i18n={i18n} statuses={statuses} health={health} ownerView={ownerView} canRetry={admin.can('integrations.retry')} vendorsOff={!analyticsOperationalStatus().activeInThisEnvironment} />
+      </>
+      )}
 
-      <details className="card !p-4 text-sm">
+      <details className="card !p-4 text-sm mt-4">
         <summary className="font-semibold cursor-pointer">{t('analytics.definitions.summary')}</summary>
         <dl className="mt-3 space-y-2">
           {(['visitor', 'session', 'bookingStart', 'checkout', 'paid', 'money', 'attribution', 'dates'] as const).map((key) => (
@@ -836,6 +869,26 @@ function SimpleTable({ i18n, rows, cols }: { i18n: AdminI18n; rows: { label: str
       </tbody>
     </table>
     </div>
+  );
+}
+
+function EngagementKpis({ i18n, e, p }: { i18n: AdminI18n; e: EngagementSummary; p: EngagementSummary }) {
+  const { t, f } = i18n;
+  const { num, pct } = helpers(i18n);
+  return (
+    <section aria-label={t('reports.tabs.engagement')} className="grid grid-cols-1 min-[420px]:grid-cols-2 md:grid-cols-4 gap-3 mb-4">
+      <Kpi i18n={i18n} label={t('reports.engagementKpi.engaged')} value={num(e.engagedSessions)} now={e.engagedSessions} before={p.engagedSessions} info={t('reports.engagementKpi.engagedInfo')} />
+      <Kpi i18n={i18n} label={t('reports.engagementKpi.bounce')} value={e.bounceRate === null ? t('reports.noData') : pct(e.bounceRate)} now={e.bounceRate} before={p.bounceRate} info={t('reports.engagementKpi.bounceInfo')} invert />
+      <Kpi i18n={i18n} label={t('reports.engagementKpi.avgSession')} value={e.avgSessionSeconds === null ? t('reports.noData') : duration(i18n, e.avgSessionSeconds)} now={e.avgSessionSeconds} before={p.avgSessionSeconds} info={t('reports.engagementKpi.avgSessionInfo')} />
+      <Kpi
+        i18n={i18n}
+        label={t('reports.engagementKpi.pagesPerSession')}
+        value={e.pagesPerSession === null ? t('reports.noData') : f.number(e.pagesPerSession, { maximumFractionDigits: 1, minimumFractionDigits: 1 })}
+        now={e.pagesPerSession}
+        before={p.pagesPerSession}
+        info={t('reports.engagementKpi.pagesPerSessionInfo')}
+      />
+    </section>
   );
 }
 
