@@ -183,6 +183,13 @@
       "when": 1791705600000,
       "tag": "0025_online_payment_fee",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "5",
+      "when": 1791792000000,
+      "tag": "0026_clean_database_catalog",
+      "breakpoints": true
     }
   ]
 }
