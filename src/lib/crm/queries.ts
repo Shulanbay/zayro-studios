@@ -211,6 +211,7 @@ export async function listPurchases(f: PurchaseFilters, opts: { page?: number; p
         type: purchases.type,
         status: purchases.status,
         subtotal_cents: purchases.subtotal_cents,
+        fee_cents: purchases.fee_cents,
         tax_cents: purchases.tax_cents,
         total_cents: purchases.total_cents,
         refunded_cents: purchases.refunded_cents,

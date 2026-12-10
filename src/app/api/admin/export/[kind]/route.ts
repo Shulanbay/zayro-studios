@@ -91,6 +91,7 @@ export async function GET(request: NextRequest, { params }: { params: { kind: st
           { header: 'Customer email', value: (r) => r.email },
           { header: 'Customer name', value: (r) => [r.first, r.last].filter(Boolean).join(' ') },
           { header: 'Subtotal (USD)', value: (r) => money(r.subtotal_cents) },
+          { header: 'Processing fee (USD)', value: (r) => money(r.fee_cents) },
           { header: 'Tax (USD)', value: (r) => money(r.tax_cents) },
           { header: 'Total (USD)', value: (r) => money(r.total_cents) },
           { header: 'Refunded (USD)', value: (r) => money(r.refunded_cents) },

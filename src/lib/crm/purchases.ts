@@ -22,6 +22,7 @@ export function generateOrderNumber(prefix = 'ZP'): string {
 export interface NewLineItem {
   itemType: PurchaseItem['item_type'];
   referenceId?: string | number | null;
+  slug?: string | null;
   description: string;
   quantity?: number;
   unitPriceCents: number;
@@ -56,7 +57,10 @@ export async function createPurchase(tx: Executor, input: NewPurchaseInput): Pro
     }
     return { ...item, quantity, totalCents: item.unitPriceCents * quantity };
   });
-  const subtotal = lines.reduce((sum, l) => sum + l.totalCents, 0);
+  const fee = lines
+    .filter((l) => l.metadata?.kind === 'online_payment_fee')
+    .reduce((sum, l) => sum + l.totalCents, 0);
+  const subtotal = lines.reduce((sum, l) => sum + l.totalCents, 0) - fee;
   if (subtotal < 0 || input.taxCents < 0) throw new Error('Purchase amounts cannot be negative');
 
   const [purchase] = await tx
@@ -68,7 +72,8 @@ export async function createPurchase(tx: Executor, input: NewPurchaseInput): Pro
       status: input.status,
       subtotal_cents: subtotal,
       tax_cents: input.taxCents,
-      total_cents: subtotal + input.taxCents,
+      fee_cents: fee,
+      total_cents: subtotal + fee + input.taxCents,
       payment_method: input.paymentMethod,
       stripe_checkout_session_id: input.stripeCheckoutSessionId ?? null,
       stripe_payment_intent_id: input.stripePaymentIntentId ?? null,
@@ -83,6 +88,7 @@ export async function createPurchase(tx: Executor, input: NewPurchaseInput): Pro
       purchase_id: purchase.id,
       item_type: l.itemType,
       reference_id: l.referenceId === undefined || l.referenceId === null ? null : String(l.referenceId),
+      slug: l.slug ?? null,
       description_snapshot: l.description,
       quantity: l.quantity,
       unit_price_cents: l.unitPriceCents,

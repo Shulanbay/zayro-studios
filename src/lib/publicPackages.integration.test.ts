@@ -13,7 +13,7 @@ vi.mock('stripe', () => ({ default: class {
   checkout = { sessions: {
     create: async (p: any) => {
       const id = `cs_test_pkg${++h.creates}`;
-      const session = { id, created: Math.floor(Date.now() / 1000), status: 'open', payment_status: 'unpaid', currency: 'usd', amount_total: p.line_items[0].price_data.unit_amount, metadata: p.metadata, url: `https://checkout.stripe.test/${id}`, payment_intent: `pi_${id}` };
+      const session = { id, created: Math.floor(Date.now() / 1000), status: 'open', payment_status: 'unpaid', currency: 'usd', amount_total: p.line_items.reduce((sum: number, item: any) => sum + item.price_data.unit_amount * (item.quantity ?? 1), 0), metadata: p.metadata, url: `https://checkout.stripe.test/${id}`, payment_intent: `pi_${id}` };
       h.sessions.set(id, session); return session;
     },
     retrieve: async (id: string) => h.sessions.get(id),
@@ -79,7 +79,7 @@ describe('public monthly package payment and scheduling', () => {
     const again = await P.startPackageCheckout(state.input, 'https://zayro.studio');
     expect(again.sessionId).toBe(state.result.sessionId); expect(h.creates).toBe(count);
     const purchase = await db.query.purchases.findFirst({ where: eq(S.purchases.id, state.session.metadata.packagePurchaseId) });
-    expect(purchase.subtotal_cents).toBe(36000); expect(purchase.total_cents).toBe(state.session.amount_total);
+    expect(purchase.subtotal_cents).toBe(36000); expect(purchase.fee_cents).toBe(1800); expect(purchase.total_cents).toBe(state.session.amount_total);
     expect(await db.query.customerPackages.findFirst({ where: eq(S.customerPackages.purchase_id, purchase.id) })).toBeUndefined();
     await expect(P.startPackageCheckout({ ...state.input, email: 'intruder@example.com' }, 'https://zayro.studio')).rejects.toThrow('restart');
   });

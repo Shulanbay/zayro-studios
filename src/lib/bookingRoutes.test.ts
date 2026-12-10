@@ -208,11 +208,12 @@ describe('POST /api/payment/create-checkout-session', () => {
     expect(res.status).toBe(200);
     expect(h.stripeCreate).toHaveBeenCalledTimes(1);
     const params = h.stripeCreate.mock.calls[0][0];
-    // $250 + 8.875% tax, from the database — the client's "price: 1" is ignored.
-    expect(params.line_items[0].price_data.unit_amount).toBe(27219);
+    // $250 plus a separate 5% fee, from the database — the client's "price: 1" is ignored.
+    expect(params.line_items[0].price_data.unit_amount).toBe(25000);
+    expect(params.line_items[1].price_data.unit_amount).toBe(1250);
     expect(params.line_items[0].price_data.product_data.name).toBe('Headshot Session');
     const booking = db.log.inserts.find((i) => i.table === 'bookings')!.values;
-    expect(booking).toMatchObject({ status: 'payment_pending', subtotal: '250.00', total_amount: '272.19' });
+    expect(booking).toMatchObject({ status: 'payment_pending', subtotal: '250.00', tax_amount: '0.00', total_amount: '262.50' });
   });
 
   it('stores the booking date as YYYY-MM-DD for paid bookings too', async () => {

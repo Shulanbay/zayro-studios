@@ -50,7 +50,7 @@ vi.mock('stripe', () => ({
             status: 'open',
             payment_status: 'unpaid',
             expires_at: params.expires_at,
-            amount_total: params.line_items[0].price_data.unit_amount,
+            amount_total: params.line_items.reduce((sum: number, item: any) => sum + item.price_data.unit_amount * (item.quantity ?? 1), 0),
             currency: 'usd',
             metadata: params.metadata,
             payment_intent: null,
@@ -448,29 +448,29 @@ describe('Google Sheets totals after extra time', () => {
 
   it('no extension; one; two; pending and failed ones excluded; refunds net out; repeated sync stable', async () => {
     const { booking, token } = await paidBooking('2032-04-05', '10:00');
-    expect(await sheetExtrasFor(await fresh(booking.id))).toEqual({ extensionNetCents: 0, totalPaidNetCents: 21775 });
+    expect(await sheetExtrasFor(await fresh(booking.id))).toEqual({ extensionNetCents: 0, totalPaidNetCents: 21000 });
 
     const e1 = await extend(token, 1);
     // Pending (not paid yet): not counted.
-    expect(await sheetExtrasFor(await fresh(booking.id))).toEqual({ extensionNetCents: 0, totalPaidNetCents: 21775 });
+    expect(await sheetExtrasFor(await fresh(booking.id))).toEqual({ extensionNetCents: 0, totalPaidNetCents: 21000 });
     await processStripeEvent(paidEvent(e1.stripe_checkout_session_id));
-    expect(await sheetExtrasFor(await fresh(booking.id))).toEqual({ extensionNetCents: 21775, totalPaidNetCents: 43550 });
+    expect(await sheetExtrasFor(await fresh(booking.id))).toEqual({ extensionNetCents: 21000, totalPaidNetCents: 42000 });
 
     const e2 = await extend(token, 1);
     await processStripeEvent(paidEvent(e2.stripe_checkout_session_id));
-    expect(await sheetExtrasFor(await fresh(booking.id))).toEqual({ extensionNetCents: 43550, totalPaidNetCents: 65325 });
+    expect(await sheetExtrasFor(await fresh(booking.id))).toEqual({ extensionNetCents: 42000, totalPaidNetCents: 63000 });
 
     const e3 = await extend(token, 1);
     h.sessions.get(e3.stripe_checkout_session_id).status = 'expired';
     await processStripeEvent({ id: `evt_${e3.id}_failed`, type: 'checkout.session.async_payment_failed', livemode: false, data: { object: { ...h.sessions.get(e3.stripe_checkout_session_id) } } } as unknown as Stripe.Event);
-    expect(await sheetExtrasFor(await fresh(booking.id))).toEqual({ extensionNetCents: 43550, totalPaidNetCents: 65325 });
+    expect(await sheetExtrasFor(await fresh(booking.id))).toEqual({ extensionNetCents: 42000, totalPaidNetCents: 63000 });
 
     // A refunded extension (succeeded refund) no longer counts.
-    await pg.query(`INSERT INTO refunds (purchase_id, booking_id, amount_cents, status, source) VALUES ('${e2.purchase_id}', '${booking.id}', 21775, 'succeeded', 'admin')`);
+    await pg.query(`INSERT INTO refunds (purchase_id, booking_id, amount_cents, status, source) VALUES ('${e2.purchase_id}', '${booking.id}', 21000, 'succeeded', 'admin')`);
     const { recomputeRefundState } = await import('./crm/purchases');
     await recomputeRefundState(db, e2.purchase_id);
     const after = await sheetExtrasFor(await fresh(booking.id));
-    expect(after).toEqual({ extensionNetCents: 21775, totalPaidNetCents: 43550 });
+    expect(after).toEqual({ extensionNetCents: 21000, totalPaidNetCents: 42000 });
     // Re-computing (a repeated sync) never adds anything twice.
     expect(await sheetExtrasFor(await fresh(booking.id))).toEqual(after);
   });
@@ -499,9 +499,9 @@ describe('Google Sheets totals after extra time', () => {
       expect(again.status).toBe('updated');
       const rows = v2.dataRows('Paid Bookings');
       expect(rows).toHaveLength(1);
-      expect(rows[0].slice(-4)).toEqual([217.75, 435.5, 120, '12:00']);
+      expect(rows[0].slice(-4)).toEqual([210, 420, 120, '12:00']);
       // Column O "Total" keeps the original booking total.
-      expect(rows[0][14]).toBe(217.75);
+      expect(rows[0][14]).toBe(210);
       // Unknown amounts are left empty, never guessed.
       expect(buildPaidBookingRow(b, service, null, { extras: null }).slice(-4, -2)).toEqual(['', '']);
     } finally {

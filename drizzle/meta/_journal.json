@@ -176,6 +176,13 @@
       "when": 1791619200000,
       "tag": "0024_real_setup_photos",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "5",
+      "when": 1791705600000,
+      "tag": "0025_online_payment_fee",
+      "breakpoints": true
     }
   ]
 }

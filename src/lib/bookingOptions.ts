@@ -4,6 +4,7 @@
  * help the studio prepare. Pure — safe for client components and tests.
  * Prices are never decided here from client input; see lib/bookingQuote.ts.
  */
+import { onlinePaymentFeeCents } from './onlinePaymentFee';
 
 /** Longest session a customer can book online in one day. */
 export const MAX_SESSION_HOURS = 9;
@@ -306,6 +307,7 @@ export interface Quote {
   durationMinutes: number;
   subtotal: number;
   taxAmount: number;
+  processingFee: number;
   total: number;
   taxRate: number;
   currency: 'USD';
@@ -326,7 +328,8 @@ export function computeQuote(args: {
   service: { id: number; name: string; base_price: string; duration_minutes: number };
   units: number;
   addons: { addon: AddonPrice; quantity: number }[];
-  taxRate: number;
+  /** Kept for compatibility with old callers; online checkout never adds sales tax. */
+  taxRate?: number;
 }): Quote {
   const base = Math.round(parseFloat(args.service.base_price) * 100);
   const durationMinutes = args.service.duration_minutes * args.units;
@@ -347,8 +350,8 @@ export function computeQuote(args: {
     });
   }
   const subtotal = lines.reduce((sum, l) => sum + l.totalCents, 0);
-  const taxAmount = Math.round(subtotal * args.taxRate);
-  return { lines, units: args.units, durationMinutes, subtotal, taxAmount, total: subtotal + taxAmount, taxRate: args.taxRate, currency: 'USD' };
+  const processingFee = onlinePaymentFeeCents(subtotal);
+  return { lines, units: args.units, durationMinutes, subtotal, taxAmount: 0, processingFee, total: subtotal + processingFee, taxRate: 0, currency: 'USD' };
 }
 
 /** Guests as { email, name } pairs (name may be empty). */

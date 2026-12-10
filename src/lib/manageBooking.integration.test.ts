@@ -43,7 +43,7 @@ vi.mock('stripe', () => ({
             status: 'open',
             payment_status: 'unpaid',
             expires_at: params.expires_at,
-            amount_total: params.line_items[0].price_data.unit_amount,
+            amount_total: params.line_items.reduce((sum: number, item: any) => sum + item.price_data.unit_amount * (item.quantity ?? 1), 0),
             currency: 'usd',
             metadata: params.metadata,
             payment_intent: null,
@@ -373,7 +373,7 @@ describe('cancellation and refund', () => {
     expect(b.needs_refund_review).toBe(false);
     const refunds = await db.query.refunds.findMany({ where: eq(schema.refunds.booking_id, booking.id) });
     expect(refunds).toHaveLength(1);
-    expect(refunds[0]).toMatchObject({ source: 'customer', status: 'pending', amount_cents: 21775 });
+    expect(refunds[0]).toMatchObject({ source: 'customer', status: 'pending', amount_cents: 21000 });
     expect(h.refunds.length - before).toBe(1);
     expect(h.refunds[h.refunds.length - 1].params.reason).toBe('requested_by_customer');
     expect(h.refunds[h.refunds.length - 1].key).toBe(`zayro-refund-${refunds[0].id}`);
@@ -390,14 +390,14 @@ describe('cancellation and refund', () => {
     expect(await count('audit_logs', `operation = 'booking.cancel_by_customer' AND entity_id = '${booking.id}'`)).toBeGreaterThan(0);
 
     // The webhook later says it succeeded (twice): one row, purchase refunded, one "issued" email.
-    const refundObj = { id: 're_test_x1', object: 'refund', status: 'succeeded', amount: 21775, payment_intent: b.stripe_payment_id, metadata: { refundId: refunds[0].id }, failure_reason: null };
+    const refundObj = { id: 're_test_x1', object: 'refund', status: 'succeeded', amount: 21000, payment_intent: b.stripe_payment_id, metadata: { refundId: refunds[0].id }, failure_reason: null };
     const ev = { id: 'evt_refund_upd_1', type: 'refund.updated', livemode: false, data: { object: refundObj } } as unknown as Stripe.Event;
     expect((await processStripeEvent(ev)).httpStatus).toBe(200);
     expect((await processStripeEvent(ev)).body).toMatchObject({ duplicate: true });
     expect((await processStripeEvent({ ...ev, id: 'evt_refund_upd_2' } as Stripe.Event)).httpStatus).toBe(200);
     expect(await count('refunds', `booking_id = '${booking.id}'`)).toBe(1);
     const p = await db.query.purchases.findFirst({ where: eq(schema.purchases.id, b.purchase_id) });
-    expect(p).toMatchObject({ status: 'refunded', refunded_cents: 21775 });
+    expect(p).toMatchObject({ status: 'refunded', refunded_cents: 21000 });
     expect(await count('email_logs', `dedupe_key = 'refund:${refunds[0].id}:succeeded'`)).toBe(1);
 
     // The time is free again.
@@ -499,7 +499,8 @@ describe('add more time', () => {
     expect(view.can.extend).toBe(true);
     const one = view.extension.options[0];
     expect(one).toMatchObject({ hours: 1, newEndTime: '13:00', subtotalCents: 20000 + 2 * micPrice });
-    expect(one.taxCents).toBe(Math.round(one.subtotalCents * 0.08875));
+    expect(one.taxCents).toBe(0);
+    expect(one.feeCents).toBe(Math.round(one.subtotalCents * 0.05));
     expect(one.lines.map((l: any) => l.name).join()).not.toMatch(/Editing/);
     const two = view.extension.options[1];
     expect(two.subtotalCents).toBe(2 * (20000 + 2 * micPrice));
@@ -557,8 +558,8 @@ describe('add more time', () => {
     const b = await fresh(booking.id);
     expect(b).toMatchObject({ end_time: '13:00', duration_minutes: 120, status: 'confirmed', total_amount: booking.total_amount });
     const purchase = await db.query.purchases.findFirst({ where: eq(schema.purchases.id, ext.purchase_id) });
-    expect(purchase).toMatchObject({ type: 'extension', status: 'paid', total_cents: 21775 });
-    expect(await count('purchase_items', `purchase_id = '${ext.purchase_id}'`)).toBe(1);
+    expect(purchase).toMatchObject({ type: 'extension', status: 'paid', subtotal_cents: 20000, fee_cents: 1000, tax_cents: 0, total_cents: 21000 });
+    expect(await count('purchase_items', `purchase_id = '${ext.purchase_id}'`)).toBe(2);
     expect(await count('email_logs', `dedupe_key = 'extension:${ext.id}'`)).toBe(1);
     // Google isn't configured here: the sync is logged as failed (retryable) without touching the booking or money.
     expect(await count('integration_logs', `booking_id = '${booking.id}' AND integration_type = 'google_calendar' AND status = 'failed'`)).toBeGreaterThan(0);
@@ -566,7 +567,7 @@ describe('add more time', () => {
     // A cancellation now refunds the booking and the extension.
     await MB.cancelByCustomer(token);
     const refunds = await db.query.refunds.findMany({ where: eq(schema.refunds.booking_id, booking.id) });
-    expect(refunds.map((r: any) => r.amount_cents).sort()).toEqual([21775, 21775]);
+    expect(refunds.map((r: any) => r.amount_cents).sort()).toEqual([21000, 21000]);
   });
 
   it('an expired or failed extension payment changes nothing and frees the time', async () => {

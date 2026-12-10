@@ -14,7 +14,7 @@ import { bookingForToken } from './manageToken';
 import { abandonExtension, releasePendingExtensions } from './extensions';
 import { cameraConfigMessage, logConfigWarning } from './configWarnings';
 import { POLICY_COPY, bookingEligibility, canChangeBooking, changeDeadline } from './policies';
-import { getTaxRate } from './pricing';
+import { onlinePaymentFeePurchaseItem, onlinePaymentFeeStripeLineItem } from './onlinePaymentFee';
 import { toDateOnly } from './utils';
 import { writeAudit, type AuditActor } from './crm/audit';
 import { rescheduleBooking } from './crm/bookings';
@@ -141,7 +141,7 @@ export async function quoteExtension(exec: Executor, booking: Booking, service: 
     })
     .filter((a) => a.quantity > 0);
   const hourlyService = { ...service, duration_minutes: 60 };
-  return computeQuote({ service: hourlyService, units: hours, addons, taxRate: await getTaxRate(exec) });
+  return computeQuote({ service: hourlyService, units: hours, addons });
 }
 
 class ExtensionConfigError extends Error {}
@@ -220,7 +220,7 @@ export interface ManageView {
   durationLabel: string;
   participants: number | null;
   extras: string[];
-  money: { subtotalCents: number; taxCents: number; totalCents: number; refundedCents: number };
+  money: { subtotalCents: number; feeCents: number; taxCents: number; totalCents: number; refundedCents: number };
   paymentLabel: string;
   refund: { label: string; items: { amountCents: number; status: string }[] } | null;
   address: string;
@@ -229,7 +229,7 @@ export interface ManageView {
   deadlineLabel: string | null;
   can: { cancel: boolean; reschedule: boolean; extend: boolean };
   reasons: { cancel?: string; reschedule?: string; extend?: string };
-  extension: { options: { hours: number; newEndTime: string; subtotalCents: number; taxCents: number; totalCents: number; lines: { name: string; quantity: number; totalCents: number }[] }[]; reason: string | null };
+  extension: { options: { hours: number; newEndTime: string; subtotalCents: number; feeCents: number; taxCents: number; totalCents: number; lines: { name: string; quantity: number; totalCents: number }[] }[]; reason: string | null };
   /** The booked length in hours — what a reschedule keeps. */
   hours: number;
   serviceId: number;
@@ -272,6 +272,7 @@ export async function buildManageView(booking: Booking, exec: Executor = db, now
   const sum = (f: (p: Purchase) => number) => collected.reduce((n, p) => n + f(p), 0);
   const money = {
     subtotalCents: own || collected.length ? sum((p) => p.subtotal_cents) : Math.round(parseFloat(booking.subtotal) * 100),
+    feeCents: own || collected.length ? sum((p) => p.fee_cents) : 0,
     taxCents: own || collected.length ? sum((p) => p.tax_cents) : Math.round(parseFloat(booking.tax_amount) * 100),
     totalCents: own || collected.length ? sum((p) => p.total_cents) : Math.round(parseFloat(booking.total_amount) * 100),
     refundedCents: sum((p) => p.refunded_cents),
@@ -333,6 +334,7 @@ export async function buildManageView(booking: Booking, exec: Executor = db, now
         hours: o.hours,
         newEndTime: o.newEndTime,
         subtotalCents: o.quote.subtotal,
+        feeCents: o.quote.processingFee,
         taxCents: o.quote.taxAmount,
         totalCents: o.quote.total,
         lines: o.quote.lines.map((l) => ({ name: l.kind === 'service' ? `${l.name} (extra hours)` : `${l.name} (per hour)`, quantity: l.quantity, totalCents: l.totalCents })),
@@ -637,7 +639,7 @@ export async function startExtension(token: unknown, hoursInput: unknown, baseUr
         taxCents: option.quote.taxAmount,
         paymentMethod: 'stripe',
         notes: `Extra time for booking ${fresh.booking_id}`,
-        items: option.quote.lines.map((l) =>
+        items: [...option.quote.lines.map((l) =>
           l.kind === 'service'
             ? {
                 itemType: 'service' as const,
@@ -655,7 +657,7 @@ export async function startExtension(token: unknown, hoursInput: unknown, baseUr
                 unitPriceCents: l.unitPriceCents,
                 metadata: { bookingId: fresh.booking_id, unit: 'hour', extension: true },
               }
-        ),
+        ), onlinePaymentFeePurchaseItem(option.quote.subtotal)],
       });
 
       const extensionId = crypto.randomUUID();
@@ -668,11 +670,13 @@ export async function startExtension(token: unknown, hoursInput: unknown, baseUr
             price_data: {
               currency: 'usd',
               product_data: { name: `${service.name} — extra time`, description: `${formatDuration(option.addedMinutes)} after your session, until ${option.newEndTime} ET` },
-              unit_amount: option.quote.total,
+              unit_amount: option.quote.subtotal,
             },
             quantity: 1,
           },
+          onlinePaymentFeeStripeLineItem(option.quote.subtotal),
         ],
+        automatic_tax: { enabled: false },
         // Ids only, never contact details. The token is never sent to Stripe.
         metadata: { kind: 'booking_extension', extensionId, bookingId: fresh.id, holdId: hold.id },
         payment_intent_data: { metadata: { kind: 'booking_extension', extensionId, bookingId: fresh.id } },

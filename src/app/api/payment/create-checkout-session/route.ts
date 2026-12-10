@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { and, eq } from 'drizzle-orm';
 import { db } from '@/lib/db';
-import { temporaryHolds, services, payments, bookings, integrationLogs } from '@/lib/db/schema';
+import { temporaryHolds, services, payments, bookings, integrationLogs, purchases } from '@/lib/db/schema';
 import { purchaseItemsFromQuote, quoteForHold, setupForHold } from '@/lib/bookingQuote';
 import { parseIntake } from '@/lib/bookingOptions';
 import { checkBookable } from '@/lib/catalogData';
@@ -16,6 +16,7 @@ import { formatTimeLabel } from '@/lib/crm/time';
 import { lockHold, pendingCheckoutsForHold } from '@/lib/holds';
 import { POLICY_VERSION } from '@/lib/policies';
 import { analyticsCheckoutCreated } from '@/lib/analytics/server/hooks';
+import { onlinePaymentFeeStripeLineItem } from '@/lib/onlinePaymentFee';
 
 /** Checkout session lifetime: Stripe's minimum is 30 minutes, plus a minute of clock slack. */
 const CHECKOUT_MINUTES = 31;
@@ -132,6 +133,9 @@ export async function POST(request: NextRequest) {
             pricing: {
               subtotal: decimalToCents(prior.subtotal),
               taxAmount: decimalToCents(prior.tax_amount),
+              processingFee: prior.purchase_id
+                ? (await tx.query.purchases.findFirst({ where: eq(purchases.id, prior.purchase_id) }))?.fee_cents ?? 0
+                : 0,
               total: decimalToCents(prior.total_amount),
               currency: 'USD',
             },
@@ -192,13 +196,13 @@ export async function POST(request: NextRequest) {
                 }`,
                 metadata: { serviceId: service.id.toString() },
               },
-              // The tax-inclusive total as one line item, so the amount Stripe
-              // collects is exactly the booking's stored total.
-              unit_amount: pricing.total,
+              unit_amount: pricing.subtotal,
             },
             quantity: 1,
           },
+          onlinePaymentFeeStripeLineItem(pricing.subtotal),
         ],
+        automatic_tax: { enabled: false },
         billing_address_collection: 'required',
         customer_email: email,
         success_url: `${baseUrl}/booking/success?session_id={CHECKOUT_SESSION_ID}`,

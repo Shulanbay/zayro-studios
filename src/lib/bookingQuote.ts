@@ -3,7 +3,7 @@ import { db } from './db';
 import { serviceAddons, setups } from './db/schema';
 import type { Service, ServiceAddon, Setup } from './db/schema';
 import type { Executor } from './db/types';
-import { getTaxRate } from './pricing';
+import { onlinePaymentFeePurchaseItem } from './onlinePaymentFee';
 import { addonAvailability, addonLimit, computeQuote, normalizeAddonChoices, normalizeUnits, type AddonChoice, type BookingSelection, type Quote } from './bookingOptions';
 import type { NewLineItem } from './crm/purchases';
 import { cameraConfigMessage, logConfigWarning } from './configWarnings';
@@ -72,8 +72,7 @@ export async function quoteBooking(service: Service, units: number, choices: Add
     }
     picked = picked.sort((a, b) => a.addon.sort_order - b.addon.sort_order || a.addon.id - b.addon.id);
   }
-  const taxRate = await getTaxRate(exec);
-  const quote = computeQuote({ service, units, addons: picked, taxRate });
+  const quote = computeQuote({ service, units, addons: picked });
   return { ok: true, quote, selection: { units, addons: choices } };
 }
 
@@ -82,6 +81,7 @@ export function quoteForClient(quote: Quote) {
   return {
     subtotal: money(quote.subtotal),
     taxAmount: money(quote.taxAmount),
+    processingFee: money(quote.processingFee),
     total: money(quote.total),
     taxRate: quote.taxRate,
     currency: quote.currency,
@@ -113,7 +113,7 @@ export function purchaseItemsFromQuote(
   quote: Quote,
   ctx: { bookingId: string; category: string; date: string; start: string; end: string }
 ): NewLineItem[] {
-  return quote.lines.map((line) =>
+  const items = quote.lines.map((line) =>
     line.kind === 'service'
       ? {
           itemType: 'service' as const,
@@ -132,6 +132,7 @@ export function purchaseItemsFromQuote(
           metadata: { bookingId: ctx.bookingId, unit: line.unit ?? 'session' },
         }
   );
+  return quote.subtotal > 0 ? [...items, onlinePaymentFeePurchaseItem(quote.subtotal)] : items;
 }
 
 /** Studio setups a customer can choose for a service of this category (active, in display order). */

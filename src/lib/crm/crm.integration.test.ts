@@ -323,7 +323,7 @@ describe('Stripe webhook', () => {
     const confirmed = await db.query.bookings.findFirst({ where: eq(schema.bookings.id, booking.id) });
     expect(confirmed).toMatchObject({ status: 'confirmed', payment_status: 'succeeded', stripe_payment_id: `pi_${sessionId}` });
     const purchase = await db.query.purchases.findFirst({ where: eq(schema.purchases.id, confirmed.purchase_id) });
-    expect(purchase).toMatchObject({ status: 'paid', total_cents: 21775, stripe_payment_intent_id: `pi_${sessionId}` });
+    expect(purchase).toMatchObject({ status: 'paid', subtotal_cents: 20000, fee_cents: 1000, tax_cents: 0, total_cents: 21000, stripe_payment_intent_id: `pi_${sessionId}` });
     expect(await count('purchases', `stripe_checkout_session_id = '${sessionId}'`)).toBe(1);
     expect(await count('webhook_events', `external_event_id = '${event.id}'`)).toBe(1);
     expect(await count('email_logs', `booking_id = '${booking.id}' AND template = 'booking_confirmation'`)).toBe(1);
@@ -415,24 +415,24 @@ describe('refunds', () => {
     h.refundCreate = vi.fn(async (params: any) => ({ id: `re_${++n}`, status: 'succeeded', amount: params.amount }));
 
     const before = await refundableCents(db, booking.purchase_id);
-    expect(before.available).toBe(21775);
+    expect(before.available).toBe(21000);
     await expect(
       issueRefund({ purchaseId: booking.purchase_id, amountCents: 5000, reason: 'Late start', expectedAvailableCents: 1 }, actor)
     ).rejects.toMatchObject({ status: 409 }); // stale dialog
     await expect(
-      issueRefund({ purchaseId: booking.purchase_id, amountCents: 30000, reason: 'Too much', expectedAvailableCents: 21775 }, actor)
+      issueRefund({ purchaseId: booking.purchase_id, amountCents: 30000, reason: 'Too much', expectedAvailableCents: 21000 }, actor)
     ).rejects.toMatchObject({ status: 400 });
 
-    const partial = await issueRefund({ purchaseId: booking.purchase_id, amountCents: 5000, reason: 'Late start', expectedAvailableCents: 21775 }, actor);
+    const partial = await issueRefund({ purchaseId: booking.purchase_id, amountCents: 5000, reason: 'Late start', expectedAvailableCents: 21000 }, actor);
     expect(partial.refund.status).toBe('succeeded');
     expect(h.refundCreate.mock.calls[0][1]).toEqual({ idempotencyKey: `zayro-refund-${partial.refund.id}` });
     let purchase = await db.query.purchases.findFirst({ where: eq(schema.purchases.id, booking.purchase_id) });
     expect(purchase).toMatchObject({ status: 'partially_refunded', refunded_cents: 5000 });
     expect((await db.query.bookings.findFirst({ where: eq(schema.bookings.id, booking.id) })).payment_status).toBe('partially_refunded');
 
-    await issueRefund({ purchaseId: booking.purchase_id, amountCents: 16775, reason: 'Cancelled', expectedAvailableCents: 16775, cancelBooking: true }, actor);
+    await issueRefund({ purchaseId: booking.purchase_id, amountCents: 16000, reason: 'Cancelled', expectedAvailableCents: 16000, cancelBooking: true }, actor);
     purchase = await db.query.purchases.findFirst({ where: eq(schema.purchases.id, booking.purchase_id) });
-    expect(purchase).toMatchObject({ status: 'refunded', refunded_cents: 21775 });
+    expect(purchase).toMatchObject({ status: 'refunded', refunded_cents: 21000 });
     const row = await db.query.bookings.findFirst({ where: eq(schema.bookings.id, booking.id) });
     expect(row).toMatchObject({ status: 'cancelled', payment_status: 'refunded' });
     await expect(
@@ -445,7 +445,7 @@ describe('refunds', () => {
     h.refundCreate = vi.fn(async () => {
       throw new Error('card_declined');
     });
-    const result = await issueRefund({ purchaseId: booking.purchase_id, amountCents: 1000, reason: 'Test', expectedAvailableCents: 21775 }, actor);
+    const result = await issueRefund({ purchaseId: booking.purchase_id, amountCents: 1000, reason: 'Test', expectedAvailableCents: 21000 }, actor);
     expect(result.refund).toMatchObject({ status: 'failed' });
     const purchase = await db.query.purchases.findFirst({ where: eq(schema.purchases.id, booking.purchase_id) });
     expect(purchase).toMatchObject({ status: 'paid', refunded_cents: 0 });
@@ -774,7 +774,7 @@ describe('migrations on a populated database', () => {
       ).rows[0];
     const migrations = readMigrationFiles({ migrationsFolder: './drizzle' }).slice(5);
     // 0005-0008 (CRM), 0009 (intake + add-ons), 0010 (setups), 0011-0017, 0018 (analytics), 0019 (premium pricing), 0020 (1-hour minimum), 0021 (X Ads destinations), 0022 (admin language), 0023 (marketing hub) and 0024 (real setup photos): all safe to re-run.
-    expect(migrations).toHaveLength(20);
+    expect(migrations).toHaveLength(21);
     const run = async () => {
       for (const m of migrations) for (const stmt of m.sql) if (stmt.trim()) await pg.exec(stmt);
     };

@@ -36,7 +36,7 @@ vi.mock('stripe', () => ({
       sessions: {
         create: async (params: any) => {
           const id = `cs_test_an${++h.counter}`;
-          return { id, url: `https://checkout.stripe.test/${id}`, status: 'open', expires_at: params.expires_at, amount_total: params.line_items[0].price_data.unit_amount, currency: 'usd', metadata: params.metadata };
+          return { id, url: `https://checkout.stripe.test/${id}`, status: 'open', expires_at: params.expires_at, amount_total: params.line_items.reduce((sum: number, item: any) => sum + item.price_data.unit_amount * (item.quantity ?? 1), 0), currency: 'usd', metadata: params.metadata };
         },
         retrieve: async (id: string) => ({ id, status: 'open', payment_status: 'unpaid' }),
         expire: async (id: string) => ({ id, status: 'expired' }),

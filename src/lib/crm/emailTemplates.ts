@@ -64,6 +64,7 @@ export interface BookingSummaryData {
   /** One line shown right above the button. */
   ctaNote?: string | null;
   subtotalCents?: number | null;
+  feeCents?: number | null;
   taxCents?: number | null;
   /** "Thu, Nov 12, 2026, 2:00 PM ET" — last moment to cancel or reschedule. */
   changeDeadlineLabel?: string | null;
@@ -193,6 +194,7 @@ function summarySections(d: BookingEmailData, forOwner: boolean): SummarySection
   }
   if (typeof s.subtotalCents === 'number' && d.totalCents > 0) {
     top.push(['Subtotal', formatCents(s.subtotalCents)]);
+    if (typeof s.feeCents === 'number' && s.feeCents > 0) top.push(['Online Payment Processing Fee — 5%', formatCents(s.feeCents)]);
     if (typeof s.taxCents === 'number' && s.taxCents > 0) top.push(['Sales tax', formatCents(s.taxCents)]);
   }
   top.push(['Total price', d.totalCents > 0 ? `USD ${formatCents(d.totalCents).replace('$', '')}` : 'Free']);
@@ -326,7 +328,7 @@ export function rescheduleConfirmation(d: BookingEmailData & { previousDate: str
 
 /** The session got paid extra time right after it. */
 export function extensionConfirmation(
-  d: BookingEmailData & { previousEnd: string; addedLabel: string; amountCents: number; taxCents: number; orderNumber: string; manageUrl?: string | null }
+  d: BookingEmailData & { previousEnd: string; addedLabel: string; amountCents: number; feeCents?: number; taxCents: number; orderNumber: string; manageUrl?: string | null }
 ): RenderedEmail {
   const rows: [string, string][] = [
     ['Booking ID', d.bookingId],
@@ -336,7 +338,7 @@ export function extensionConfirmation(
     ['New time', `${formatTimeLabel(d.startTime)} – ${formatTimeLabel(d.endTime)} ET`],
     ['Added time', d.addedLabel],
   ];
-  if (d.taxCents > 0) rows.push(['Sales tax', formatCents(d.taxCents)]);
+  if ((d.feeCents ?? 0) > 0) rows.push(['Online Payment Processing Fee — 5%', formatCents(d.feeCents)]);
   rows.push(['Paid', formatCents(d.amountCents)], ['Order', d.orderNumber], ['Address', d.address]);
   return build(
     'Your session has been extended',

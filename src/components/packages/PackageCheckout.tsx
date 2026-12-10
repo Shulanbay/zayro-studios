@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { formatDuration } from '@/lib/catalog';
 
-interface Offer { name: string; sessions: number; validityDays: number; service: string; durationMinutes: number; subtotal: number; tax: number; total: number }
+interface Offer { name: string; sessions: number; validityDays: number; service: string; durationMinutes: number; subtotal: number; fee: number; tax: number; total: number }
 const money = (cents: number) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(cents / 100);
 
 export default function PackageCheckout() {
@@ -51,7 +51,8 @@ export default function PackageCheckout() {
         <h2 className="text-2xl font-black text-zayro-dark mb-3">{offer.name}</h2>
         <p className="text-zayro-gray">{offer.sessions} {offer.service} sessions · {formatDuration(offer.durationMinutes)} each</p>
         <p className="text-zayro-gray mt-3">Valid for {offer.validityDays} days from payment. Book each session separately after purchase, subject to availability. One-time payment with no automatic renewal.</p>
-        <dl className="mt-6 space-y-2"><div className="flex justify-between"><dt>Package</dt><dd>{money(offer.subtotal)}</dd></div>{offer.tax > 0 && <div className="flex justify-between"><dt>Tax</dt><dd>{money(offer.tax)}</dd></div>}<div className="flex justify-between text-2xl font-black"><dt>Total</dt><dd>{money(offer.total)}</dd></div></dl>
+        <dl className="mt-6 space-y-3"><div className="flex justify-between"><dt>Subtotal</dt><dd>{money(offer.subtotal)}</dd></div><div className="flex justify-between gap-3"><dt>Online Payment Processing Fee — 5%</dt><dd className="flex-shrink-0">{money(offer.fee)}</dd></div><div className="flex justify-between text-2xl font-black border-t border-zayro-border pt-3"><dt>Total</dt><dd>{money(offer.total)}</dd></div></dl>
+        <p className="text-sm text-zayro-gray mt-4">Online checkout includes a 5% payment processing fee. No sales tax is added.</p>
       </div>
       <form onSubmit={checkout} className="card space-y-5">
         <h2 className="text-xl font-bold">Your details</h2>

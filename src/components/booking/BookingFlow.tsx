@@ -57,6 +57,7 @@ interface StudioSetup {
 interface Pricing {
   subtotal: string;
   taxAmount: string;
+  processingFee: string;
   total: string;
   lines?: { kind: 'service' | 'addon'; name: string; quantity: number; unit: string | null; unitPrice: string; total: string }[];
 }
@@ -794,7 +795,7 @@ export default function BookingFlow({ packageBooking, onPackageBooked, onPackage
         policyAccepted: false,
         holdId: data.hold_id,
         holdExpiresAt: data.hold_expires_at,
-        pricing: packageBooking ? { subtotal: '0.00', taxAmount: '0.00', total: '0.00' } : data.pricing,
+        pricing: packageBooking ? { subtotal: '0.00', taxAmount: '0.00', processingFee: '0.00', total: '0.00' } : data.pricing,
       }));
     } catch (err) {
       setState((s) => ({ ...s, loading: false, error: (err as Error).message }));
@@ -1351,7 +1352,7 @@ export default function BookingFlow({ packageBooking, onPackageBooked, onPackage
           </button>
           <p className="text-sm text-zayro-gray" aria-live="polite">
             Session {money(parseFloat(service.base_price) * hours)}
-            {extrasTotal > 0 ? ` + extras ${money(extrasTotal)}` : ''}. Tax, if any, is added on the next step.
+            {extrasTotal > 0 ? ` + extras ${money(extrasTotal)}` : ''}. Online checkout includes a 5% payment processing fee. No sales tax is added.
           </p>
         </div>
       </>
@@ -1641,7 +1642,6 @@ export default function BookingFlow({ packageBooking, onPackageBooked, onPackage
   if (state.step === 6 && service && state.selectedSlot && state.selectedDate) {
     const pricing = state.pricing;
     const isFree = !!pricing && parseFloat(pricing.total) <= 0;
-    const hasTax = !!pricing && parseFloat(pricing.taxAmount) > 0;
 
     content = (
       <>
@@ -1715,12 +1715,10 @@ export default function BookingFlow({ packageBooking, onPackageBooked, onPackage
                   <dt className="text-zayro-gray">Subtotal</dt>
                   <dd className="font-semibold text-zayro-dark">{money(pricing.subtotal)}</dd>
                 </div>
-                {hasTax && (
-                  <div className="flex justify-between">
-                    <dt className="text-zayro-gray">Sales tax</dt>
-                    <dd className="font-semibold text-zayro-dark">{money(pricing.taxAmount)}</dd>
-                  </div>
-                )}
+                <div className="flex justify-between gap-3">
+                  <dt className="text-zayro-gray">Online Payment Processing Fee — 5%</dt>
+                  <dd className="font-semibold text-zayro-dark flex-shrink-0">{money(pricing.processingFee)}</dd>
+                </div>
               </dl>
             )}
             <div className="flex justify-between items-baseline text-2xl font-black mb-6">

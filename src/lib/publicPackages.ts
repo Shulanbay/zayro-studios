@@ -7,8 +7,8 @@ import type { Executor } from '@/lib/db/types';
 import { CrmError } from '@/lib/crm/errors';
 import { createPurchase } from '@/lib/crm/purchases';
 import { upsertCustomer, refreshCustomerStats } from '@/lib/crm/customers';
-import { decimalToCents, taxCents } from '@/lib/crm/money';
-import { getTaxRate } from '@/lib/pricing';
+import { decimalToCents } from '@/lib/crm/money';
+import { onlinePaymentFeeCents, onlinePaymentFeePurchaseItem, onlinePaymentFeeStripeLineItem } from '@/lib/onlinePaymentFee';
 import { getStripe } from '@/lib/crm/refunds';
 import { packageAccessToken } from '@/lib/packageAccess';
 import { sendLoggedEmail } from '@/lib/crm/emailLog';
@@ -51,13 +51,13 @@ export async function onlinePackageOffer(serviceId: number, exec: Executor = db)
   if (!base || !checkBookable(base).ok || !plan?.active || !pkg.session_count || !pkg.validity_days) throw new CrmError('This package is temporarily unavailable. Please contact the studio.', 409);
   const price = decimalToCents(pkg.base_price);
   if (price <= 0 || pkg.session_count < 1 || pkg.validity_days < 1) throw new CrmError('This package is temporarily unavailable', 409);
-  const tax = taxCents(price, await getTaxRate(exec));
+  const fee = onlinePaymentFeeCents(price);
   const snapshot: OnlinePackageSnapshot = {
     onlinePackage: true, name: pkg.name, priceCents: price, totalCredits: pkg.session_count,
     validityDays: pkg.validity_days, eligibleServiceIds: [base.id], eligible: base.name,
     durationMinutes: base.duration_minutes, planId: plan.id,
   };
-  return { snapshot, subtotal: price, tax, total: price + tax };
+  return { snapshot, subtotal: price, fee, tax: 0, total: price + fee };
 }
 
 export interface PackageBuyer {
@@ -93,13 +93,14 @@ export async function startPackageCheckout(input: PackageBuyer, baseUrl: string)
         orderNumber, customerId: customer.id, type: 'package', status: 'pending', paymentMethod: 'stripe', taxCents: offer.tax,
         items: [{ itemType: 'package', referenceId: offer.snapshot.planId,
           description: `${offer.snapshot.name} — ${offer.snapshot.totalCredits} sessions, valid ${offer.snapshot.validityDays} days from purchase`,
-          unitPriceCents: offer.subtotal, metadata: { ...offer.snapshot, serviceId: input.serviceId } }],
+          unitPriceCents: offer.subtotal, metadata: { ...offer.snapshot, serviceId: input.serviceId } }, onlinePaymentFeePurchaseItem(offer.subtotal)],
       });
       const session = await stripe.checkout.sessions.create({
         mode: 'payment', payment_method_types: ['card'], customer_email: customer.email,
         billing_address_collection: 'required',
-        line_items: [{ quantity: 1, price_data: { currency: 'usd', unit_amount: offer.total,
-          product_data: { name: offer.snapshot.name, description: `${offer.snapshot.totalCredits} ${offer.snapshot.eligible} sessions. Valid ${offer.snapshot.validityDays} days from payment. Choose dates after purchase. One-time payment.` } } }],
+        line_items: [{ quantity: 1, price_data: { currency: 'usd', unit_amount: offer.subtotal,
+          product_data: { name: offer.snapshot.name, description: `${offer.snapshot.totalCredits} ${offer.snapshot.eligible} sessions. Valid ${offer.snapshot.validityDays} days from payment. Choose dates after purchase. One-time payment.` } } }, onlinePaymentFeeStripeLineItem(offer.subtotal)],
+        automatic_tax: { enabled: false },
         success_url: `${baseUrl}/packages/manage?session_id={CHECKOUT_SESSION_ID}`,
         cancel_url: `${baseUrl}/packages/buy?package=${input.serviceId}&cancelled=1`,
         metadata: { kind: 'monthly_package', packagePurchaseId: purchase.id },
@@ -173,12 +174,13 @@ export async function sendPackagePurchaseEmail(purchaseId: string) {
   const customer = await db.query.customers.findFirst({ where: eq(customers.id, purchase.customer_id) });
   const snapshot = await snapshotForPurchase(db, purchaseId);
   const url = `${SITE_URL}/packages/manage#access=${packageAccessToken(purchaseId)}`;
-  const text = `Your ${snapshot.name} package is ready.\n${pkg.total_credits} sessions, valid until ${utcToWall(pkg.expires_at).date} (New York time).\nChoose your dates and view remaining sessions: ${url}\nKeep this private link for future bookings. Each session is subject to availability.\nOrder: ${purchase.order_number}`;
+  const money = (cents: number) => `$${(cents / 100).toFixed(2)}`;
+  const text = `Your ${snapshot.name} package is ready.\n${pkg.total_credits} sessions, valid until ${utcToWall(pkg.expires_at).date} (New York time).\nSubtotal: ${money(purchase.subtotal_cents)}\nOnline Payment Processing Fee — 5%: ${money(purchase.fee_cents)}\nTotal: ${money(purchase.total_cents)}\nNo sales tax was added.\nChoose your dates and view remaining sessions: ${url}\nKeep this private link for future bookings. Each session is subject to availability.\nOrder: ${purchase.order_number}`;
   const escape = (value: string) => value.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
   return sendLoggedEmail({ template: 'package_purchase', recipientType: 'customer', to: customer?.email,
     dedupeKey: `package_purchase:${purchaseId}`, refs: { purchaseId, customerPackageId: pkg.id },
     render: () => ({ subject: 'Your ZAYRO monthly package — choose your dates', text,
-      html: `<h1>Your monthly package is ready</h1><p>${escape(snapshot.name)} · ${pkg.total_credits} sessions</p><p>Valid until ${utcToWall(pkg.expires_at).date} (New York time).</p><p><a href="${escape(url)}">Choose dates and manage your package</a></p><p>Keep this private link for future bookings. Each session is subject to availability.</p><p>Order: ${escape(purchase.order_number)}</p>` }),
+      html: `<h1>Your monthly package is ready</h1><p>${escape(snapshot.name)} · ${pkg.total_credits} sessions</p><p>Valid until ${utcToWall(pkg.expires_at).date} (New York time).</p><p>Subtotal: ${money(purchase.subtotal_cents)}<br>Online Payment Processing Fee — 5%: ${money(purchase.fee_cents)}<br><strong>Total: ${money(purchase.total_cents)}</strong><br>No sales tax was added.</p><p><a href="${escape(url)}">Choose dates and manage your package</a></p><p>Keep this private link for future bookings. Each session is subject to availability.</p><p>Order: ${escape(purchase.order_number)}</p>` }),
   });
 }
 

@@ -106,8 +106,7 @@ export default async function PricingPage() {
         <div className="container">
           <h1 className="text-[clamp(2.25rem,10vw,3rem)] md:text-6xl font-black mb-4 text-zayro-dark">Pricing</h1>
           <p className="text-xl text-zayro-gray max-w-2xl">
-            Podcast sessions, studio photography and prepaid monthly podcast packages. Taxes, if applicable, are
-            calculated at checkout.
+            Podcast sessions, studio photography and prepaid monthly podcast packages. Online checkout includes a 5% payment processing fee. No sales tax is added.
           </p>
 
           <nav aria-label="Pricing sections" className="mt-10">

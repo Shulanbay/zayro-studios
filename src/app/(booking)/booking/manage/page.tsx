@@ -210,10 +210,10 @@ export default function ManageBookingPage() {
               <dt className="text-zayro-gray">Subtotal</dt>
               <dd className="font-semibold text-zayro-dark">{formatCents(v.money.subtotalCents)}</dd>
             </div>
-            <div className="flex justify-between gap-3">
-              <dt className="text-zayro-gray">Sales tax</dt>
-              <dd className="font-semibold text-zayro-dark">{formatCents(v.money.taxCents)}</dd>
-            </div>
+            {v.money.feeCents > 0 && <div className="flex justify-between gap-3">
+              <dt className="text-zayro-gray">Online Payment Processing Fee — 5%</dt>
+              <dd className="font-semibold text-zayro-dark flex-shrink-0">{formatCents(v.money.feeCents)}</dd>
+            </div>}
             <div className="flex justify-between gap-3 text-base">
               <dt className="font-bold text-zayro-dark">Total paid</dt>
               <dd className="font-black text-zayro-primary">{formatCents(v.money.totalCents)}</dd>
@@ -601,18 +601,17 @@ function ExtendPanel({ token, view, headingRef, onBack }: PanelProps) {
               <dd className="font-semibold text-zayro-dark">{formatCents(l.totalCents)}</dd>
             </div>
           ))}
-          {option.taxCents > 0 && (
-            <div className="flex justify-between gap-3">
-              <dt className="text-zayro-gray">Sales tax</dt>
-              <dd className="font-semibold text-zayro-dark">{formatCents(option.taxCents)}</dd>
-            </div>
-          )}
+          <div className="flex justify-between gap-3">
+            <dt className="text-zayro-gray">Online Payment Processing Fee — 5%</dt>
+            <dd className="font-semibold text-zayro-dark flex-shrink-0">{formatCents(option.feeCents)}</dd>
+          </div>
           <div className="flex justify-between gap-3 text-base border-t border-zayro-border pt-3">
             <dt className="font-bold text-zayro-dark">Due now</dt>
             <dd className="font-black text-zayro-primary">{formatCents(option.totalCents)}</dd>
           </div>
         </dl>
       )}
+      {option && <p className="text-sm text-zayro-gray mb-6">Online checkout includes a 5% payment processing fee. No sales tax is added.</p>}
       <div aria-live="assertive">
         {error && (
           <p className="field-error mb-4" role="alert">

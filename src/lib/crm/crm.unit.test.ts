@@ -215,7 +215,7 @@ describe('booking options', () => {
       ],
       taxRate: 0,
     });
-    expect(q).toMatchObject({ subtotal: 40000 + 6000 + 15000, taxAmount: 0, total: 61000, durationMinutes: 120 });
+    expect(q).toMatchObject({ subtotal: 61000, processingFee: 3050, taxAmount: 0, total: 64050, durationMinutes: 120 });
   });
 
   it('writes a calendar file with UTC instants and escaped text', async () => {

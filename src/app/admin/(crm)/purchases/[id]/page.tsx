@@ -149,6 +149,8 @@ export default async function PurchasePage({ params }: { params: { id: string } 
               <dd className="text-right">
                 <Money cents={purchase.subtotal_cents} />
               </dd>
+              {purchase.fee_cents > 0 && <><dt className="text-zayro-gray">Online Payment Processing Fee — 5%</dt>
+              <dd className="text-right"><Money cents={purchase.fee_cents} /></dd></>}
               <dt className="text-zayro-gray">{t('purchases.detail.tax')}</dt>
               <dd className="text-right">
                 <Money cents={purchase.tax_cents} />

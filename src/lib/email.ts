@@ -149,6 +149,7 @@ async function summaryData(booking: Booking, audience: 'customer' | 'owner'): Pr
     data.orderNumber = purchase?.order_number ?? null;
     if (purchase) {
       data.subtotalCents = purchase.subtotal_cents;
+      data.feeCents = purchase.fee_cents;
       data.taxCents = purchase.tax_cents;
     }
     if (booking.starts_at) data.changeDeadlineLabel = formatInstantEt(changeDeadline(new Date(booking.starts_at)));
@@ -326,6 +327,7 @@ export async function sendExtensionEmail(extensionId: string): Promise<EmailOutc
         previousEnd: ext.previous_end_time,
         addedLabel: formatDuration(ext.added_minutes),
         amountCents: purchase.total_cents,
+        feeCents: purchase.fee_cents,
         taxCents: purchase.tax_cents,
         orderNumber: purchase.order_number,
         manageUrl: link,

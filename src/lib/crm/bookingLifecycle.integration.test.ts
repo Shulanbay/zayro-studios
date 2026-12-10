@@ -36,7 +36,7 @@ vi.mock('stripe', () => ({
             status: 'open',
             payment_status: 'unpaid',
             expires_at: params.expires_at,
-            amount_total: params.line_items[0].price_data.unit_amount,
+            amount_total: params.line_items.reduce((sum: number, item: any) => sum + item.price_data.unit_amount * (item.quantity ?? 1), 0),
             currency: 'usd',
             metadata: params.metadata,
             payment_intent: null,
@@ -175,8 +175,8 @@ describe('temporary holds', () => {
     expect(second.status).toBe(200);
     expect(second.body.hold_id).toBe(first.body.hold_id);
     expect(await count('temporary_holds', `booking_date = '2030-04-02'`)).toBe(1);
-    // The price shown on the summary comes from the server ($200 + 8.875%).
-    expect(first.body.pricing).toMatchObject({ subtotal: '200.00', taxAmount: '17.75', total: '217.75' });
+    // The price shown on the summary comes from the server ($200 + 5% fee, no tax).
+    expect(first.body.pricing).toMatchObject({ subtotal: '200.00', processingFee: '10.00', taxAmount: '0.00', total: '210.00' });
   });
 
   it('picking another time gives back the previous hold (only your own)', async () => {
@@ -468,8 +468,8 @@ describe('hourly sessions, add-ons and intake questions', () => {
       { id: editing, quantity: 1 },
     ], 'Single Podcaster');
     expect(hold.status, JSON.stringify(hold.body)).toBe(200);
-    // 3 × $170 + camera $30 × 2 × 3 h + editing $250 = $940; tax 8.875% = $83.43
-    expect(hold.body.pricing).toMatchObject({ subtotal: '940.00', taxAmount: '83.43', total: '1023.43', units: 3, durationMinutes: 180 });
+    // 3 × $170 + camera $30 × 2 × 3 h + editing $250 = $940; fee 5% = $47.
+    expect(hold.body.pricing).toMatchObject({ subtotal: '940.00', processingFee: '47.00', taxAmount: '0.00', total: '987.00', units: 3, durationMinutes: 180 });
     expect(hold.body.pricing.lines).toHaveLength(3);
 
     // The whole three hours are held.
@@ -486,11 +486,11 @@ describe('hourly sessions, add-ons and intake questions', () => {
     );
     const body = await res.json();
     expect(res.status, JSON.stringify(body)).toBe(200);
-    expect(body.pricing.total).toBe('1023.43');
-    expect(h.sessions.get(body.sessionId).amount_total).toBe(102343);
+    expect(body.pricing.total).toBe('987.00');
+    expect(h.sessions.get(body.sessionId).amount_total).toBe(98700);
 
     const booking = await db.query.bookings.findFirst({ where: eq(schema.bookings.stripe_session_id, body.sessionId) });
-    expect(booking).toMatchObject({ duration_minutes: 180, start_time: '10:00', end_time: '13:00', subtotal: '940.00', total_amount: '1023.43' });
+    expect(booking).toMatchObject({ duration_minutes: 180, start_time: '10:00', end_time: '13:00', subtotal: '940.00', total_amount: '987.00' });
     // Guests: de-duplicated, lower-cased, and never the customer themselves.
     expect(booking.intake).toEqual({
       peopleRecording: 3,
@@ -506,6 +506,7 @@ describe('hourly sessions, add-ons and intake questions', () => {
       { item_type: 'service', quantity: 3, unit_price_cents: 17000, total_cents: 51000 },
       { item_type: 'addon', quantity: 1, unit_price_cents: 25000, total_cents: 25000 },
       { item_type: 'addon', quantity: 6, unit_price_cents: 3000, total_cents: 18000 },
+      { item_type: 'adjustment', quantity: 1, unit_price_cents: 4700, total_cents: 4700 },
     ]);
 
     // Paid: confirmed for exactly that amount; each guest gets one invitation.
@@ -516,7 +517,7 @@ describe('hourly sessions, add-ons and intake questions', () => {
     // A later price change never touches what was sold.
     await db.update(schema.serviceAddons).set({ price_cents: 99900 }).where(eq(schema.serviceAddons.id, camera));
     const after = await pg.query<any>('SELECT sum(total_cents)::int AS t FROM purchase_items WHERE purchase_id = $1', [booking.purchase_id]);
-    expect(after.rows[0].t).toBe(94000);
+    expect(after.rows[0].t).toBe(98700);
     await db.update(schema.serviceAddons).set({ price_cents: 3000 }).where(eq(schema.serviceAddons.id, camera));
 
     // Rescheduling keeps the three hours.
@@ -649,17 +650,17 @@ describe('premium pricing (0019 + 0020): hourly from 1 hour and per-episode Full
     expect(dflt.body.pricing).toMatchObject({ subtotal: '200.00', units: 1 });
   });
 
-  it('Podcast Pro 2 hours: the Stripe amount is exactly the server quote ($500 + tax)', async () => {
+  it('Podcast Pro 2 hours: the Stripe amount is exactly the server quote ($500 + fee)', async () => {
     const pro = await hold('Podcast Pro', '2030-09-04', '10:00', 'pro@example.com', 2);
     expect(pro.status, JSON.stringify(pro.body)).toBe(200);
-    // $250 × 2 = $500; tax 8.875% = $44.38
-    expect(pro.body.pricing).toMatchObject({ subtotal: '500.00', taxAmount: '44.38', total: '544.38' });
+    // $250 × 2 = $500; fee 5% = $25.
+    expect(pro.body.pricing).toMatchObject({ subtotal: '500.00', processingFee: '25.00', taxAmount: '0.00', total: '525.00' });
     const res = await checkout(pro.body.hold_id, 'pro@example.com');
     expect(res.status, JSON.stringify(res.body)).toBe(200);
-    expect(res.body.pricing.total).toBe('544.38');
-    expect(h.sessions.get(res.body.sessionId).amount_total).toBe(54438);
+    expect(res.body.pricing.total).toBe('525.00');
+    expect(h.sessions.get(res.body.sessionId).amount_total).toBe(52500);
     const booking = await db.query.bookings.findFirst({ where: eq(schema.bookings.stripe_session_id, res.body.sessionId) });
-    expect(booking).toMatchObject({ duration_minutes: 120, total_amount: '544.38' });
+    expect(booking).toMatchObject({ duration_minutes: 120, total_amount: '525.00' });
   });
 
   it('Full Production is one price per episode: 2 hours held, never multiplied by hours', async () => {
